@@ -13,10 +13,8 @@
 
 ## 下载
 
-[最新正式版本](https://github.com/foamp/Overcooked2RecipeViewer/releases/latest) · [源码构建说明](BUILD.md)
-
-v1.5.8 为许可更新的源码版，功能与 v1.5.7 相同。公开发布不包含游戏素材或预编译 DLL；需从自己的合法游戏安装生成资源后构建。
+[下载最新版本](https://github.com/foamp/Overcooked2RecipeViewer/releases/latest)
 
 ## 许可证
 
-[AGPL-3.0-only](LICENSE)。此前已公开的 MIT 版本及既有 MIT 授权代码仍保留原有权利，参见 [原 MIT 许可](LICENSE-MIT)。游戏及第三方内容仍属于各自权利人。本项目为非官方 Mod。
+[AGPL-3.0](LICENSE)
