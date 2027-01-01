@@ -1,0 +1,21 @@
+<Project>
+  <Target Name="InjectGameManagedReferences" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferencePath Include="$(ManagedDir)\mscorlib.dll" />
+      <ReferencePath Include="$(ManagedDir)\System.dll" />
+      <ReferencePath Include="$(ManagedDir)\System.Core.dll" />
+      <ReferencePath Include="$(ManagedDir)\Assembly-CSharp.dll" />
+      <ReferencePath Include="$(ManagedDir)\UnityEngine.dll" />
+      <ReferencePath Include="$(ManagedDir)\UnityEngine.CoreModule.dll" />
+      <ReferencePath Include="$(ManagedDir)\UnityEngine.IMGUIModule.dll" />
+      <ReferencePath Include="$(ManagedDir)\UnityEngine.ImageConversionModule.dll" />
+      <ReferencePath Include="$(ManagedDir)\UnityEngine.InputModule.dll" />
+      <ReferencePath Include="$(ManagedDir)\UnityEngine.TextRenderingModule.dll" />
+      <ReferencePath Include="$(ManagedDir)\UnityEngine.UI.dll" />
+      <ReferencePath Include="$(ManagedDir)\UnityEngine.UIModule.dll" />
+      <ReferencePath Include="$(BepInExCoreDir)\BepInEx.dll" />
+      <ReferencePath Include="$(BepInExCoreDir)\0Harmony.dll" />
+      <ReferencePath Include="$(BepInExCoreDir)\Mono.Cecil.dll" Condition="'$(AssemblyName)' == 'OC2CustomOrderMod'" />
+    </ItemGroup>
+  </Target>
+</Project>
