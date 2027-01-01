@@ -15,6 +15,8 @@
 
 [下载最新版本](https://github.com/foamp/Overcooked2RecipeViewer/releases/latest)
 
+安装 BepInEx 5 和 Python 3.12 后，解压安装包，关闭游戏，双击 Install.cmd。
+
 ## 许可证
 
 [AGPL-3.0](LICENSE)

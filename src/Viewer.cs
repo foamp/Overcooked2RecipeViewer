@@ -12,10 +12,10 @@ using Team17.Online;
 using Team17.Online.Multiplayer.Messaging;
 using OC2CustomOrderMod.Discovery;
 namespace RecipeViewerNext {
- [BepInPlugin(Guid, "Overcooked2RecipeViewer", "1.5.7")]
+ [BepInPlugin(Guid, "Overcooked2RecipeViewer", "1.5.9")]
  public sealed partial class Viewer : BaseUnityPlugin {
   public const string Guid="io.github.overcooked2.recipepreview";
-  internal static Viewer Instance;
+  internal static Viewer Instance; private static LocalAssets localAssets; private bool initialized;
   private Harmony harmony; private Catalog catalog; private Art art;
   private HistoryStore store; private Match current; private Level live;
   private ClientKitchenFlowControllerBase flow;
@@ -28,8 +28,9 @@ namespace RecipeViewerNext {
   private ConfigEntry<string> favorites,modernTheme;private ConfigEntry<float> modernOpacity;
   internal readonly Dictionary<string,OrderDefinitionNode> Nodes=new Dictionary<string,OrderDefinitionNode>(StringComparer.Ordinal);
   private void Awake(){
-   Instance=this;
-   try{catalog=Catalog.Read(ResourceText("rv.catalog.json"));art=new Art(ResourceText("rv.index.json"));foreach(var l in catalog.Levels)foreach(var ph in l.Phases)foreach(var r in ph.Recipes)r.Name=art.Name(r);}catch(Exception e){Logger.LogError("RecipeViewer data: "+e);catalog=new Catalog();}
+   try{localAssets=new LocalAssets(Path.Combine(Paths.ConfigPath,LocalAssets.FolderName));localAssets.Validate();catalog=Catalog.Read(ResourceText("rv.catalog.json"));art=new Art(ResourceText("rv.index.json"));foreach(var l in catalog.Levels)foreach(var ph in l.Phases)foreach(var r in ph.Recipes)r.Name=art.Name(r);}
+   catch(Exception e){Logger.LogError("RecipeViewer: run Install.ps1 from the release package to prepare local game resources. "+e.Message);enabled=false;return;}
+   Instance=this;initialized=true;
    key=Config.Bind("Keyboard shortcuts","Toggle all recipe images",new KeyboardShortcut(KeyCode.Insert),"打开 / 关闭菜谱工作台");
    uiScale=Config.Bind("Interface","Scale",Design.DefaultScale,"界面缩放 0.5–2.0");modernTheme=Config.Bind("新界面","主题","Cream","Cream / Kitchen / Ocean / Charcoal");modernOpacity=Config.Bind("新界面","遮罩透明度",0.7f,"0.0–1.0");
    record=Config.Bind("对局历史","启用本地记录",true,"仅记录菜谱出现顺序与关卡，不记录玩家身份");
@@ -48,7 +49,7 @@ namespace RecipeViewerNext {
    Patch(typeof(ClientOrderControllerBase),"AddNewOrder",typeof(Patches),null,"OrderPostfix",1);
    Patch(typeof(DynamicRoundData),"MoveToNextPhase",typeof(Patches),null,"PhasePostfix",1);
    SceneManager.activeSceneChanged+=SceneChanged;
-   Logger.LogInfo("RecipeViewer 1.5.7 loaded, catalog "+catalog.Levels.Count+"; read-only order observer.");
+   Logger.LogInfo("RecipeViewer 1.5.9 loaded, catalog "+catalog.Levels.Count+"; read-only order observer.");
   }
   private void Patch(Type target,string method,Type owner,string pre,string post,int argc){
    try{
@@ -63,8 +64,8 @@ namespace RecipeViewerNext {
     harmony.Patch(m,pre==null?null:new HarmonyMethod(AccessTools.Method(owner,pre)),post==null?null:new HarmonyMethod(AccessTools.Method(owner,post)));
    }catch(Exception e){Logger.LogWarning("无法绑定 "+target.Name+"."+method+"："+e.Message);}
   }
-  internal static string ResourceText(string name){using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream(name)){if(stream==null)throw new IOException("missing "+name);using(var reader=new StreamReader(stream))return reader.ReadToEnd();}}
-  internal static byte[] ResourceBytes(string name){using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream(name)){if(stream==null)return null;var bytes=new byte[stream.Length];int n=0;while(n<bytes.Length){int k=stream.Read(bytes,n,bytes.Length-n);if(k<=0)throw new EndOfStreamException();n+=k;}return bytes;}}
+  internal static string ResourceText(string name){return localAssets.Text(name);}
+  internal static byte[] ResourceBytes(string name){return localAssets.Read(name);}
   private static LevelConfigBase GameConfig(){try{return GameUtils.GetLevelConfig();}catch{return null;}}
   private static string SceneName(){try{var s=GameUtils.GetGameSession();if(s!=null&&s.LevelSettings!=null&&s.LevelSettings.SceneDirectoryVarientEntry!=null){var n=s.LevelSettings.SceneDirectoryVarientEntry.SceneName;if(!string.IsNullOrEmpty(n))return n;}}catch{}return SceneManager.GetActiveScene().name;}
   private static int Players(){try{if(ClientUserSystem.m_Users!=null&&ClientUserSystem.m_Users.Count>=1&&ClientUserSystem.m_Users.Count<=4)return ClientUserSystem.m_Users.Count;if(ServerUserSystem.m_Users!=null&&ServerUserSystem.m_Users.Count>=1&&ServerUserSystem.m_Users.Count<=4)return ServerUserSystem.m_Users.Count;}catch{}return -1;}
@@ -122,7 +123,7 @@ namespace RecipeViewerNext {
    if(Time.realtimeSinceStartup>=nextSave){nextSave=Time.realtimeSinceStartup+2;Save();}
   }
   private void OnApplicationQuit(){Finish("游戏退出");}
-  private void OnDestroy(){CloseExport(true);CancelDrag();DisposeOrderLayout();Finish("查看器停止");SceneManager.activeSceneChanged-=SceneChanged;if(harmony!=null)harmony.UnpatchSelf();if(art!=null)art.Dispose();DestroyUi();Instance=null;}
+  private void OnDestroy(){if(!initialized)return;CloseExport(true);CancelDrag();DisposeOrderLayout();Finish("查看器停止");SceneManager.activeSceneChanged-=SceneChanged;if(harmony!=null)harmony.UnpatchSelf();if(art!=null)art.Dispose();DestroyUi();Instance=null;}
  }
  internal static class Patches{
   private static void Safe(Action<Viewer> a){try{var v=Viewer.Instance;if(v!=null)a(v);}catch(Exception){}}

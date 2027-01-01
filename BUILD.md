@@ -1,6 +1,6 @@
 # 构建与验证 / Build and verification
 
-源码 v1.5.8 与 v1.5.7 运行时代码相同（插件仍为 1.5.7）；对应本地开发提交 c90e3f443fe7007c55206f63b0a0cc1d99c8262a。
+v1.5.9 源码对 v1.5.8 的发布方式进行调整：预编译 DLL 不再嵌入游戏素材，运行时从本地 BepInEx/config/Overcooked2RecipeViewer-assets 读取。UI、布局、历史和导出核心逻辑不变。
 
 ## Windows 本地构建
 
@@ -18,9 +18,9 @@ dotnet build .\src\RecipeViewer.csproj -c Release "-p:GameDir=$game"
 
 也可使用现有 Python 环境，或者通过 `-ImagePython` 指定另一已有 Pillow 的 Python。素材准备对游戏安装只读；先生成至忽略追踪的 `.local-assets`，验证通过再生成 `src/Assets`、`tests/alpha-bounds.csv`。更新素材请使用 `-Refresh`（原生成内容保存至本次本地临时目录的 previous-assets）。若游戏版本不匹配、缺少某真实菜谱的素材或解码失败，脚本明确失败，不猜测、不生成伪造图标。
 
-生成的插件：`src/bin/Release/net35/Overcooked2RecipeViewer.dll`。此 DLL 会嵌入由本机合法安装产生的图像与元数据，供本机离线使用，**不要上传或再分发生成的游戏素材、包含素材的 DLL 或 HTML 导出文件**。游戏和其他第三方内容的权利归其各自权利人，AGPL-3.0-only 许可证仅适用于本仓库合法源码。
+生成的插件：`src/bin/Release/net35/Overcooked2RecipeViewer.dll`。此 DLL 不包含游戏图像或元数据。**不要上传或再分发生成的游戏素材或包含素材的 HTML 导出文件**。游戏和其他第三方内容的权利归其各自权利人，AGPL-3.0-only 许可证仅适用于本仓库合法源码。
 
-完整退出游戏，备份现有插件 DLL 到 BepInEx/plugins 之外（保留配置和历史），将生成 DLL 拷贝到游戏 `BepInEx/plugins`，保证 GUID `io.github.overcooked2.recipepreview` 只有一份。游戏插件加载失败时退出游戏并还原原 DLL。
+完整退出游戏，备份现有插件 DLL 到 BepInEx/plugins 之外（保留配置和历史），将生成的 src/Assets 文件夹复制为 BepInEx/config/Overcooked2RecipeViewer-assets，再将生成 DLL 拷贝到游戏 `BepInEx/plugins`，保证 GUID `io.github.overcooked2.recipepreview` 只有一份。游戏插件加载失败时退出游戏并还原原 DLL。
 
 ## 验证
 
@@ -34,5 +34,7 @@ dotnet run --project .\tests\Tests.csproj -c Release "-p:GameDir=$game" -- (Get-
 dotnet run --project .\tests\Tests.csproj -c Release "-p:GameDir=$game" -- (Get-Location).Path $game
 ~~~
 
-本次公开版已从干净源码重新读取真实安装：204 个关卡、286 个菜谱、272 张图卡画布尺寸与参考版逐项一致、本机金币一致；Release 编译 0 错误、0 警告，8 项 smoke 与 508 项参考回归检查通过。未启动游戏。回归的真实本地预览和导出物只写入 `dist/validation`（忽略追踪）；游戏内真实交互、原生另存窗口与剪贴板需自行实测。此源码构建流程不启动游戏、不安装插件、不连接任何服务器。独立安装器及其历史二进制测试包不随公开源码版发布，安装请遵循上方手动步骤。
+本次公开版已从干净源码重新读取真实安装：204 个关卡、286 个菜谱、272 张图卡画布尺寸与参考版逐项一致、本机金币一致；Release 编译 0 错误、0 警告，8 项 smoke 与 511 项参考回归检查通过。未启动游戏。回归的真实本地预览和导出物只写入 `dist/validation`（忽略追踪）；游戏内真实交互、原生另存窗口与剪贴板需自行实测。此源码构建流程不启动游戏、不安装插件、不连接任何服务器。安装包已验证可从真实游戏安装生成资源并部署至独立测试目录；未改动实际游戏安装。
 
+
+发布构建：在本仓库运行 `./Build-Release.ps1 -GameDir $game`，生成不含游戏素材的 DLL 和安装 ZIP。安装程序从玩家本机合法安装中读取资源，生成后复制到本地 config 子目录，并在游戏关闭时替换 DLL。安装包不包含 Python、BepInEx 或原版游戏素材。

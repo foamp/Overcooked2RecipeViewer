@@ -41,6 +41,8 @@ if(Test-Path -LiteralPath $asset){
     $backup=Join-Path $stage 'previous-assets'
     Move-Item -LiteralPath $checked -Destination $backup
 }
+[void][IO.Directory]::CreateDirectory((Split-Path -Parent $asset))
+[void][IO.Directory]::CreateDirectory((Join-Path $root "tests"))
 [IO.Directory]::Move($normalized,$asset)
 Copy-Item -LiteralPath $alpha -Destination (Join-Path $root 'tests\alpha-bounds.csv') -Force
-Write-Host 'Local game data prepared. Do not upload generated assets, DLLs, or exports.'
+Write-Host 'Local game data prepared. Do not upload generated assets or exports.'

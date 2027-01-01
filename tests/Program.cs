@@ -16,15 +16,15 @@ class Program {
   Check(catalog.Recipes.Keys.All(art.ContainsKey)&&catalog.Recipes.Count==art.Count,"all installed recipe identities have local art");
   using var mod=ModuleDefinition.ReadModule(Path.Combine(p,"src/bin/Release/net35/Overcooked2RecipeViewer.dll"));
   var res=mod.Resources.Select(x=>x.Name).ToHashSet();
-  Check(res.Contains("rv.catalog.json")&&res.Contains("rv.index.json")&&res.Contains("rv.coin.png"),"installed assets embedded");
+  var local=new LocalAssets(Path.Combine(p,"src/Assets"));local.Validate();Check(res.Count==0,"public DLL has no embedded game resources");
   foreach(var v in art.Values)foreach(var t in J.L(J.G(J.D(v),"tiles")))foreach(var kind in new[]{"main","mod"})foreach(var img in J.L(J.G(J.D(t),kind))){
    string n=Path.GetFileName(J.S(J.G(J.D(img),"src")));
-   if(!res.Contains("rv."+n)||!File.Exists(Path.Combine(p,"src/Assets/cards",n)))throw new IOException("missing sprite: "+n);
+   if(local.Read("rv."+n)==null||!File.Exists(Path.Combine(p,"src/Assets/cards",n)))throw new IOException("missing sprite: "+n);
   }
-  Check(true,"all referenced local sprites embedded");
+  Check(true,"all referenced local sprites read from player installation");
   Check(mod.AssemblyReferences.Single(x=>x.Name=="mscorlib").Version.Major==2&&!mod.AssemblyReferences.Any(x=>x.Name=="System.Private.CoreLib"),"net35 runtime contract");
   var plugin=mod.Types.SelectMany(t=>t.CustomAttributes).Single(a=>a.AttributeType.Name=="BepInPlugin");
-  Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview"&&(string)plugin.ConstructorArguments[2].Value=="1.5.7","same plugin GUID and version");
+  Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview"&&(string)plugin.ConstructorArguments[2].Value=="1.5.9","same plugin GUID and version");
   Check(!mod.Types.SelectMany(t=>t.Methods.Concat(t.NestedTypes.SelectMany(n=>n.Methods))).Where(t=>t.HasBody).SelectMany(t=>t.Body.Instructions).Any(i=>i.Operand is MethodReference mr&&mr.DeclaringType.FullName=="System.Threading.Thread"&&mr.Name.Contains("ApartmentState")),"no unsupported managed apartment state");
   Check(File.Exists(Path.Combine(g,"Overcooked2_Data/Managed/Assembly-CSharp.dll")),"local game installation present");
   Console.WriteLine("LOCAL INSTALLATION smoke checks: "+checks+" passed; full regression requires the reference DIY catalogue.");
@@ -68,11 +68,11 @@ class Program {
   Check(!mod.AssemblyReferences.Any(x=>x.Name=="System.Private.CoreLib"),"no modern runtime dependency");
   Check(!mod.Types.SelectMany(t=>t.Methods.Concat(t.NestedTypes.SelectMany(n=>n.Methods))).Where(t=>t.HasBody).SelectMany(t=>t.Body.Instructions).Any(i=>i.Operand is MethodReference mr&&mr.DeclaringType.FullName=="System.Threading.Thread"&&mr.Name.Contains("ApartmentState")),"Unity Mono export workers do not request unsupported managed apartment state");
   var names=mod.Resources.Select(x=>x.Name).ToHashSet();
-  var index=(EmbeddedResource)mod.Resources.Single(x=>x.Name=="rv.index.json");string j;using(var sr=new StreamReader(index.GetResourceStream()))j=sr.ReadToEnd();
+  var local=new LocalAssets(Path.Combine(p,"src/Assets"));local.Validate();string j=local.Text("rv.index.json");Check(names.Count==0,"public DLL has no embedded game content");
   var cards=J.D(J.G(Json.ParseObject(j),"cards")); Check(cards.Count==286&&cat.Recipes.Keys.All(cards.ContainsKey),"all real IDs have art");
-  int images=names.Count(x=>x.EndsWith(".png"));Check(images==273,"272 recipe sprites plus native coin");
-  foreach(var c in cards.Values)foreach(var t in J.L(J.G(J.D(c),"tiles")))foreach(var kind in new[]{"main","mod"})foreach(var image in J.L(J.G(J.D(t),kind)))if(!names.Contains("rv."+Path.GetFileName(J.S(J.G(J.D(image),"src")))))throw new Exception("missing sprite");
-  Check(true,"every card sprite found");
+  int images=Directory.GetFiles(Path.Combine(p,"src/Assets/cards"),"*.png").Length;Check(images==273,"272 recipe sprites plus native coin");
+  foreach(var c in cards.Values)foreach(var t in J.L(J.G(J.D(c),"tiles")))foreach(var kind in new[]{"main","mod"})foreach(var image in J.L(J.G(J.D(t),kind)))if(local.Read("rv."+Path.GetFileName(J.S(J.G(J.D(image),"src"))))==null)throw new Exception("missing sprite");
+  Check(true,"every card sprite found");Check(local.Read("rv.../catalog.json")==null&&local.Read("rv.abc\\..\\coin.png")==null&&local.Read("rv.C:coin.png")==null,"local resource rejects traversal and unapproved names");Check(new LocalAssets(Path.Combine(p,"missing-test-directory")).Read("rv.coin.png")==null,"missing resource safe");
   var sheet=PortableExport.Build("测试<1>",test.All(),null,j,n=>File.ReadAllBytes(Path.Combine(p,"src/Assets/cards",n)));Check(sheet.Contains("测试&lt;1&gt;")&&sheet.Contains("data:image/png;base64,")&&sheet.Split("<article").Length==35,"portable offline HTML export");File.WriteAllText(Path.Combine(outdir,"actual-catalog-export.html"),sheet);
   using var game=ModuleDefinition.ReadModule(Path.Combine(g,"Overcooked2_Data/Managed/Assembly-CSharp.dll"));
   var target=new[]{("PlayerLobbyFlowroutine","LoadKitchen",4),("LoadingScreenFlow","LoadScene",2),("ClientKitchenFlowControllerBase","StartSynchronising",1),("ClientOrderControllerBase","AddNewOrder",1),("DynamicRoundData","MoveToNextPhase",1)};
@@ -80,7 +80,7 @@ class Program {
   foreach(var cls in game.Types.Where(x=>x.BaseType!=null&&x.BaseType.Name.Contains("Client")&&x.Methods.Any(m=>m.Name=="AddNewOrder"))){foreach(var mth in cls.Methods.Where(x=>x.Name=="AddNewOrder"&&x.HasBody)){Console.WriteLine("CLIENT OVERRIDE "+mth.FullName+" calls base="+mth.Body.Instructions.Any(i=>i.Operand is MethodReference mr&&mr.Name=="AddNewOrder"&&mr.DeclaringType.Name=="ClientOrderControllerBase"));}}
   var ptype=mod.Types.Single(x=>x.Name=="Patches");Check(ptype.Methods.Where(x=>x.Name.EndsWith("Prefix")||x.Name.EndsWith("Postfix")).All(x=>x.ReturnType.FullName=="System.Void"&&x.Parameters.All(p=>!p.ParameterType.IsByReference)),"all patches observers, no byref or skip");
   var viewer=mod.Types.Single(x=>x.Name=="Viewer");var plugin=viewer.CustomAttributes.Single(x=>x.AttributeType.Name=="BepInPlugin");Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview","same old GUID");
-  Check((string)plugin.ConstructorArguments[2].Value=="1.5.7","version 1.5.7");
+  Check((string)plugin.ConstructorArguments[2].Value=="1.5.9","version 1.5.9");
   var exportEntry=viewer.Methods.Single(x=>x.Name=="OpenExport");var exportGui=viewer.Methods.Single(x=>x.Name=="DrawExportSafe");
   Check(exportEntry.Body.ExceptionHandlers.Any(h=>h.CatchType!=null&&h.CatchType.FullName=="System.Exception")&&exportGui.Body.ExceptionHandlers.Any(h=>h.CatchType!=null&&h.CatchType.FullName=="System.Exception"),"export startup and fullscreen GUI have independent error boundaries");
   Check(viewer.Methods.Single(x=>x.Name=="OnGUI").Body.Instructions.Any(i=>i.Operand is MethodReference mr&&mr.Name=="DrawExportSafe"),"single full-screen entry path routes to local recovery");
@@ -218,7 +218,7 @@ class Program {
   Check(srt.HasOrder(beach,-1),"existing custom scope recognized");
   var classified=RecipeCategories.Order(test.All(),SortMode.Category);srt.SetOrder(test,-1,classified);Check(srt.Move(test,-1,classified.Last().Key,classified.First().Key,false)&&srt.Apply(test,-1)[0].Key==classified.Last().Key,"drag from sorted set becomes custom");
   Check(RecipeCategories.PriceText(cake)=="120"&&RecipeCategories.PriceText(new Recipe{Score=-1})=="—"&&RecipeCategories.PriceText(new Recipe{Score=0})=="0","real price zero and unknown distinguished");
-  var coin=(EmbeddedResource)mod.Resources.Single(x=>x.Name=="rv.coin.png");byte[] coinBytes=coin.GetResourceData();Check(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(coinBytes))=="11F747E550968BE4D1E8479AAA01F1A8DE75CCE0DEE6147EFFDC164AB585B29E","exact native coin sprite SHA256");
+  byte[] coinBytes=local.Read("rv.coin.png");Check(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(coinBytes))=="11F747E550968BE4D1E8479AAA01F1A8DE75CCE0DEE6147EFFDC164AB585B29E","exact native coin sprite SHA256");
   Check(coinBytes[16]==0&&coinBytes[19]==92&&coinBytes[23]==107,"native coin dimensions 92x107");
   Check(mod.Types.Single(x=>x.Name=="Art").Methods.Single(x=>x.Name=="DrawCoin").Body.Instructions.Any(i=>i.Operand as string=="coin.png"),"actual UI uses native coin");
   var modes=new[]{Density.Compact,Density.Comfortable,Density.Large};foreach(var res in resolutions)foreach(var dm in modes)foreach(bool side in new[]{false,true}){
