@@ -70,6 +70,7 @@ namespace RecipeViewerNext {
   private void LoadHistory(){historyLoaded=true;historyPageItems.Clear();historyFiles.Clear();if(store==null)return;try{historyFiles=store.Files();if(current!=null)historyFiles.RemoveAll(f=>Path.GetFileNameWithoutExtension(f)==current.Id);historyPage=Math.Min(historyPage,Math.Max(0,(historyFiles.Count-1)/30));int begin=historyPage*30;for(int i=begin;i<Math.Min(begin+30,historyFiles.Count);i++){try{historyPageItems.Add(store.Load(historyFiles[i]));}catch{}}}catch{Say("无法读取历史目录");}}
   private void OpenHistory(Match m,bool isLive){selectedMatch=m;liveHistory=isLive;historyTeam=int.MinValue;historyQuery="";gridScroll=Vector2.zero;}
   private void OnGUI(){
+   if(!initialized){DrawAssetPreparation();return;}
    if(!visible)return;
    var matrix=GUI.matrix;int depth=GUI.depth;
    try{

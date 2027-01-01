@@ -12,7 +12,7 @@ using Team17.Online;
 using Team17.Online.Multiplayer.Messaging;
 using OC2CustomOrderMod.Discovery;
 namespace RecipeViewerNext {
- [BepInPlugin(Guid, "Overcooked2RecipeViewer", "1.5.9")]
+ [BepInPlugin(Guid, "Overcooked2RecipeViewer", "1.6.0")]
  public sealed partial class Viewer : BaseUnityPlugin {
   public const string Guid="io.github.overcooked2.recipepreview";
   internal static Viewer Instance; private static LocalAssets localAssets; private bool initialized;
@@ -27,9 +27,13 @@ namespace RecipeViewerNext {
   private ConfigEntry<bool> record; private ConfigEntry<bool> follow,hideCatalog,ticketPng,orderCards;private ConfigEntry<int> densitySetting,cardPercent;
   private ConfigEntry<string> favorites,modernTheme;private ConfigEntry<float> modernOpacity;
   internal readonly Dictionary<string,OrderDefinitionNode> Nodes=new Dictionary<string,OrderDefinitionNode>(StringComparer.Ordinal);
-  private void Awake(){
+  private void Awake(){if(!TryInitializeAssets())BeginAssetPreparation();}
+  private bool TryInitializeAssets(){
    try{localAssets=new LocalAssets(Path.Combine(Paths.ConfigPath,LocalAssets.FolderName));localAssets.Validate();catalog=Catalog.Read(ResourceText("rv.catalog.json"));art=new Art(ResourceText("rv.index.json"));foreach(var l in catalog.Levels)foreach(var ph in l.Phases)foreach(var r in ph.Recipes)r.Name=art.Name(r);}
-   catch(Exception e){Logger.LogError("RecipeViewer: run Install.ps1 from the release package to prepare local game resources. "+e.Message);enabled=false;return;}
+   catch(Exception e){Logger.LogWarning("RecipeViewer local data: "+e.Message);return false;}
+   InitializeViewer();return true;
+  }
+  private void InitializeViewer(){
    Instance=this;initialized=true;
    key=Config.Bind("Keyboard shortcuts","Toggle all recipe images",new KeyboardShortcut(KeyCode.Insert),"打开 / 关闭菜谱工作台");
    uiScale=Config.Bind("Interface","Scale",Design.DefaultScale,"界面缩放 0.5–2.0");modernTheme=Config.Bind("新界面","主题","Cream","Cream / Kitchen / Ocean / Charcoal");modernOpacity=Config.Bind("新界面","遮罩透明度",0.7f,"0.0–1.0");
@@ -49,7 +53,8 @@ namespace RecipeViewerNext {
    Patch(typeof(ClientOrderControllerBase),"AddNewOrder",typeof(Patches),null,"OrderPostfix",1);
    Patch(typeof(DynamicRoundData),"MoveToNextPhase",typeof(Patches),null,"PhasePostfix",1);
    SceneManager.activeSceneChanged+=SceneChanged;
-   Logger.LogInfo("RecipeViewer 1.5.9 loaded, catalog "+catalog.Levels.Count+"; read-only order observer.");
+   try{var cfg=GameConfig();if(cfg!=null)CaptureLive(cfg,SceneName());}catch(Exception e){Logger.LogDebug("Initial current level capture: "+e.Message);}
+   Logger.LogInfo("RecipeViewer 1.6.0 loaded, catalog "+catalog.Levels.Count+"; read-only order observer.");
   }
   private void Patch(Type target,string method,Type owner,string pre,string post,int argc){
    try{
@@ -114,6 +119,7 @@ namespace RecipeViewerNext {
   private void Finish(string why){if(current!=null){current.Ended=HistoryStore.Now();current.Reason=why;dirty=true;Save();current=null;historyLoaded=false;}flow=null;teamMap.Clear();}
   private void SceneChanged(Scene oldScene,Scene newScene){if(current!=null)Finish("离开 / 切换关卡");live=null;Nodes.Clear();ClearOrderCache();}
   private void Update(){
+   if(!initialized){PollAssetPreparation();return;}
    PumpExport();
    if(key!=null&&key.Value.IsDown()&&exportOpen){CloseExport();}
    else if(key!=null&&key.Value.IsDown()){CancelDrag();visible=!visible;if(visible){PrepareUi();if(follow.Value){tab=0;selected=live;selectedPhase=-1;gridScroll=Vector2.zero;}historyLoaded=false;} }
@@ -123,7 +129,7 @@ namespace RecipeViewerNext {
    if(Time.realtimeSinceStartup>=nextSave){nextSave=Time.realtimeSinceStartup+2;Save();}
   }
   private void OnApplicationQuit(){Finish("游戏退出");}
-  private void OnDestroy(){if(!initialized)return;CloseExport(true);CancelDrag();DisposeOrderLayout();Finish("查看器停止");SceneManager.activeSceneChanged-=SceneChanged;if(harmony!=null)harmony.UnpatchSelf();if(art!=null)art.Dispose();DestroyUi();Instance=null;}
+  private void OnDestroy(){DisposeAssetPreparation();if(!initialized)return;CloseExport(true);CancelDrag();DisposeOrderLayout();Finish("查看器停止");SceneManager.activeSceneChanged-=SceneChanged;if(harmony!=null)harmony.UnpatchSelf();if(art!=null)art.Dispose();DestroyUi();Instance=null;}
  }
  internal static class Patches{
   private static void Safe(Action<Viewer> a){try{var v=Viewer.Instance;if(v!=null)a(v);}catch(Exception){}}

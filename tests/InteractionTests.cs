@@ -90,7 +90,10 @@ static class InteractionTests {
   check(Calls("DrawGrid","Arrange")&&Calls("PaintCard","DrawOrder")&&Calls("OrderCard","Plan"),"screen cards use game layout and grouped renderer");
   check(!Calls("SetOrderStyle","CommitRows")&&!Calls("SetOrderStyle","Save"),"style switching does not write row data");
   check(Calls("DrawHistory","DrawGrid")&&Calls("DrawCatalog","DrawGrid"),"both recipe and historical screens share styles");
-  check(Calls("Awake","InstallInputGate")&&Calls("AllowGameInput","BlockGameInput")&&Calls("BlockGameInput","Block"),"release DLL activates gate");
+  check(Calls("InitializeViewer","InstallInputGate")&&Calls("TryInitializeAssets","InitializeViewer")&&Calls("Awake","TryInitializeAssets")&&Calls("PollAssetPreparation","TryInitializeAssets")&&Calls("AllowGameInput","BlockGameInput")&&Calls("BlockGameInput","Block"),"release DLL activates gate");
+  check(Calls("Awake","BeginAssetPreparation")&&Calls("Update","PollAssetPreparation")&&Calls("BeginAssetPreparation","Start"),"first-run extraction starts asynchronously and is polled");
+  check(Calls("OnGUI","DrawAssetPreparation")&&Calls("DrawAssetPreparation","Label")&&!Calls("DrawAssetPreparation","Use"),"first-run status never captures game input");
+  check(Calls("PollAssetPreparation","BeginAssetPreparation")&&Calls("OnDestroy","DisposeAssetPreparation"),"failed preparation can retry and process handle is disposed");
   check(Calls("HandleGesture","Target")&&Calls("HandleGesture","Move")&&Calls("HandleGesture","Resize")&&Calls("HandleGesture","CommitRows"),"release DLL uses tested interaction logic");
   check(Design.DefaultScale==1.5f&&Design.Scale(1920,1080,1.5f)==1.5f,"150 percent default at full HD");
   foreach(var screen in new[]{(1024,768),(1280,720),(1440,900),(1920,1080),(2048,1152),(2560,1440),(3840,2160)}){

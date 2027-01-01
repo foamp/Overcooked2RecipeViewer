@@ -1,6 +1,6 @@
 # 构建与验证 / Build and verification
 
-v1.5.9 源码对 v1.5.8 的发布方式进行调整：预编译 DLL 不再嵌入游戏素材，运行时从本地 BepInEx/config/Overcooked2RecipeViewer-assets 读取。UI、布局、历史和导出核心逻辑不变。
+v1.6.0 支持 Windows x64 管理器一键安装：预编译 DLL 从本机 BepInEx/config/Overcooked2RecipeViewer-assets 读取，缺失时使用随包的官方 Python 运行时异步生成素材。UI、布局、历史和导出核心逻辑不变。
 
 ## Windows 本地构建
 
@@ -34,7 +34,17 @@ dotnet run --project .\tests\Tests.csproj -c Release "-p:GameDir=$game" -- (Get-
 dotnet run --project .\tests\Tests.csproj -c Release "-p:GameDir=$game" -- (Get-Location).Path $game
 ~~~
 
-本次公开版已从干净源码重新读取真实安装：204 个关卡、286 个菜谱、272 张图卡画布尺寸与参考版逐项一致、本机金币一致；Release 编译 0 错误、0 警告，8 项 smoke 与 511 项参考回归检查通过。未启动游戏。回归的真实本地预览和导出物只写入 `dist/validation`（忽略追踪）；游戏内真实交互、原生另存窗口与剪贴板需自行实测。此源码构建流程不启动游戏、不安装插件、不连接任何服务器。安装包已验证可从真实游戏安装生成资源并部署至独立测试目录；未改动实际游戏安装。
+本次公开版已从干净源码重新读取真实安装：204 个关卡、286 个菜谱、272 张图卡画布尺寸与参考版逐项一致、本机金币一致；Release 编译 0 错误、0 警告，8 项 smoke 与 514 项参考回归检查通过。未启动游戏。回归的真实本地预览和导出物只写入 `dist/validation`（忽略追踪）；游戏内真实交互、原生另存窗口与剪贴板需自行实测。此源码构建流程不启动游戏、不安装插件、不连接任何服务器。安装包已验证可从真实游戏安装生成资源并部署至独立测试目录；未改动实际游戏安装。
 
 
-发布构建：在本仓库运行 `./Build-Release.ps1 -GameDir $game`，生成不含游戏素材的 DLL 和安装 ZIP。安装程序从玩家本机合法安装中读取资源，生成后复制到本地 config 子目录，并在游戏关闭时替换 DLL。安装包不包含 Python、BepInEx 或原版游戏素材。
+发布构建：在本仓库运行 `./Build-Release.ps1 -GameDir $game`，生成不含游戏素材的 DLL 和安装 ZIP。安装程序从玩家本机合法安装中读取资源，生成后复制到本地 config 子目录，并在游戏关闭时替换 DLL。此手动安装包不包含 Python、BepInEx 或原版游戏素材。
+
+## 管理器发行 ZIP
+
+从 [第三方声明](THIRD-PARTY.md) 所列官方来源获取三个固定版本的发行文件，保留原文件名并放在一个本地目录。运行以下打包命令；脚本核对每个归档 SHA-256。
+
+~~~powershell
+py -3.13 tools/pack_modhub.py --runtime .local-assets/modhub-runtime --dll src/bin/Release/net35/Overcooked2RecipeViewer.dll --out dist/Overcooked2RecipeViewer-v1.6.0-modhub.zip
+~~~
+
+ZIP 顶层只有 BepInEx 目录，插件 DLL 在 plugins 下；Python 和素材生成工具在 RecipeViewer-runtime 下。运行时无网络安装，不需要额外 Python，不修改游戏资源。首次提取期间游戏仍可继续游玩，失败后按 Insert 重试。若在首次资源准备期间已开始对局，历史记录从后续对局开始完整采集。生成的素材位于 config，管理器更新或卸载不会删除其他配置和历史。
