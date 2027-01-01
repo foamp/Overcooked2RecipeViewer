@@ -15,7 +15,7 @@
 
 [下载最新版本](https://github.com/foamp/Overcooked2RecipeViewer/releases/latest)
 
-使用 OC2 MOD Manager 安装，首次启动游戏自动生成本机菜谱资源。手动安装时，将 modhub ZIP 解压至已安装 BepInEx 5 的游戏目录。
+使用 OC2 MOD Manager 安装，或将 DLL 放入 BepInEx/plugins。首次启动游戏自动生成菜谱资源，无需 Python。
 
 ## 许可证
 

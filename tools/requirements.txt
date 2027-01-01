@@ -1,3 +1,0 @@
-# Build-time only; no vendored binaries or game files.
-texture2ddecoder==1.0.6
-Pillow==13.0.0

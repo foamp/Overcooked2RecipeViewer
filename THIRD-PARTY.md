@@ -1,9 +1,7 @@
 # Third-party notices
 
-The Windows x64 manager package includes the following unmodified redistributable runtime archives or their extracted files. Each original distribution license is preserved in the package. They are not relicensed under the mod's AGPL-3.0-only license.
+The managed BC7 decoder is a C# port of bcdec v0.985 by Sergii Kudlai. The original implementation is available at https://github.com/iOrange/bcdec under the MIT license. Copyright (c) 2022 Sergii Kudlai.
 
-- CPython 3.13.17 embeddable (PSF license and included third-party notices), official distribution: https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip — license: RecipeViewer-runtime/LICENSE.txt. SHA-256: 9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38.
-- Pillow 13.0.0 (HPND and bundled component licenses), official PyPI wheel: https://pypi.org/project/Pillow/13.0.0/ — license: RecipeViewer-runtime/pillow-13.0.0.dist-info/licenses/LICENSE. SHA-256 of pillow-13.0.0-cp313-cp313-win_amd64.whl: 9dda0788a9932776a75d8bcc020076edc308ce2508b51f6739a45e3158b3fc42.
-- texture2ddecoder 1.0.6 (MIT), official PyPI wheel: https://pypi.org/project/texture2ddecoder/1.0.6/ — license: RecipeViewer-runtime/texture2ddecoder-1.0.6.dist-info/LICENSE. SHA-256 of texture2ddecoder-1.0.6-cp311-abi3-win_amd64.whl: 1bad8209d9dfbfc7daf13ea2e545236ea2bbc1e423b2992b6e7563909975a47b.
+The full MIT license accompanies the implementation in src/Extraction/TexturePixels.cs and is embedded in the DLL as the ThirdPartyNotice.BcdecLicense constant. Previous MIT project material retains its original license in LICENSE-MIT. The combined Mod source release is AGPL-3.0-only.
 
-The package contains no game-owned resources or game assemblies. The extractor works offline using the player's own legally installed game. The local generated cache is not part of the distributed software.
+The managed UnityFS, SerializedFile and LZMA reader and local recipe extraction are implemented directly in this project. The release contains no Python runtime, game-owned resource image or game assembly. All game assets are read from the player's own installed game and cached locally.

@@ -12,7 +12,7 @@ using Team17.Online;
 using Team17.Online.Multiplayer.Messaging;
 using OC2CustomOrderMod.Discovery;
 namespace RecipeViewerNext {
- [BepInPlugin(Guid, "Overcooked2RecipeViewer", "1.6.0")]
+ [BepInPlugin(Guid, "Overcooked2RecipeViewer", "1.6.1")]
  public sealed partial class Viewer : BaseUnityPlugin {
   public const string Guid="io.github.overcooked2.recipepreview";
   internal static Viewer Instance; private static LocalAssets localAssets; private bool initialized;
@@ -27,7 +27,7 @@ namespace RecipeViewerNext {
   private ConfigEntry<bool> record; private ConfigEntry<bool> follow,hideCatalog,ticketPng,orderCards;private ConfigEntry<int> densitySetting,cardPercent;
   private ConfigEntry<string> favorites,modernTheme;private ConfigEntry<float> modernOpacity;
   internal readonly Dictionary<string,OrderDefinitionNode> Nodes=new Dictionary<string,OrderDefinitionNode>(StringComparer.Ordinal);
-  private void Awake(){if(!TryInitializeAssets())BeginAssetPreparation();}
+  private void Awake(){if(!CurrentAssetCache()||!TryInitializeAssets())BeginAssetPreparation();}
   private bool TryInitializeAssets(){
    try{localAssets=new LocalAssets(Path.Combine(Paths.ConfigPath,LocalAssets.FolderName));localAssets.Validate();catalog=Catalog.Read(ResourceText("rv.catalog.json"));art=new Art(ResourceText("rv.index.json"));foreach(var l in catalog.Levels)foreach(var ph in l.Phases)foreach(var r in ph.Recipes)r.Name=art.Name(r);}
    catch(Exception e){Logger.LogWarning("RecipeViewer local data: "+e.Message);return false;}
@@ -54,7 +54,7 @@ namespace RecipeViewerNext {
    Patch(typeof(DynamicRoundData),"MoveToNextPhase",typeof(Patches),null,"PhasePostfix",1);
    SceneManager.activeSceneChanged+=SceneChanged;
    try{var cfg=GameConfig();if(cfg!=null)CaptureLive(cfg,SceneName());}catch(Exception e){Logger.LogDebug("Initial current level capture: "+e.Message);}
-   Logger.LogInfo("RecipeViewer 1.6.0 loaded, catalog "+catalog.Levels.Count+"; read-only order observer.");
+   Logger.LogInfo("RecipeViewer 1.6.1 loaded, catalog "+catalog.Levels.Count+"; read-only order observer.");
   }
   private void Patch(Type target,string method,Type owner,string pre,string post,int argc){
    try{

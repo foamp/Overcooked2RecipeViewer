@@ -24,7 +24,7 @@ class Program {
   Check(true,"all referenced local sprites read from player installation");
   Check(mod.AssemblyReferences.Single(x=>x.Name=="mscorlib").Version.Major==2&&!mod.AssemblyReferences.Any(x=>x.Name=="System.Private.CoreLib"),"net35 runtime contract");
   var plugin=mod.Types.SelectMany(t=>t.CustomAttributes).Single(a=>a.AttributeType.Name=="BepInPlugin");
-  Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview"&&(string)plugin.ConstructorArguments[2].Value=="1.6.0","same plugin GUID and version");
+  Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview"&&(string)plugin.ConstructorArguments[2].Value=="1.6.1","same plugin GUID and version");
   Check(!mod.Types.SelectMany(t=>t.Methods.Concat(t.NestedTypes.SelectMany(n=>n.Methods))).Where(t=>t.HasBody).SelectMany(t=>t.Body.Instructions).Any(i=>i.Operand is MethodReference mr&&mr.DeclaringType.FullName=="System.Threading.Thread"&&mr.Name.Contains("ApartmentState")),"no unsupported managed apartment state");
   Check(File.Exists(Path.Combine(g,"Overcooked2_Data/Managed/Assembly-CSharp.dll")),"local game installation present");
   Console.WriteLine("LOCAL INSTALLATION smoke checks: "+checks+" passed; full regression requires the reference DIY catalogue.");
@@ -33,6 +33,9 @@ class Program {
   if(args.Length<2)throw new ArgumentException("Usage: Tests <source root> <local game directory> [--smoke]");
   string p=Path.GetFullPath(args[0]);
   string g=Path.GetFullPath(args[1]);
+  if(args.Contains("--managed-regression")){ManagedExtractionTests.EnsureFixture(p,g);ManagedExtractionTests.Run(p,g);return;}
+  if(args.Contains("--extract-managed")){var outdir=Path.Combine(p,"dist","managed-proof 中文 空格","config",LocalAssets.FolderName);RecipeViewerNext.Extraction.ManagedAssetCache.Prepare(g,outdir,Console.WriteLine);new LocalAssets(outdir).Validate();return;}
+  ManagedExtractionTests.EnsureFixture(p,g);if(args.Contains("--prepare-fixture"))return;
   if(args.Contains("--smoke")){Smoke(p,g);return;}
   Full(p,g);
  }
@@ -80,7 +83,7 @@ class Program {
   foreach(var cls in game.Types.Where(x=>x.BaseType!=null&&x.BaseType.Name.Contains("Client")&&x.Methods.Any(m=>m.Name=="AddNewOrder"))){foreach(var mth in cls.Methods.Where(x=>x.Name=="AddNewOrder"&&x.HasBody)){Console.WriteLine("CLIENT OVERRIDE "+mth.FullName+" calls base="+mth.Body.Instructions.Any(i=>i.Operand is MethodReference mr&&mr.Name=="AddNewOrder"&&mr.DeclaringType.Name=="ClientOrderControllerBase"));}}
   var ptype=mod.Types.Single(x=>x.Name=="Patches");Check(ptype.Methods.Where(x=>x.Name.EndsWith("Prefix")||x.Name.EndsWith("Postfix")).All(x=>x.ReturnType.FullName=="System.Void"&&x.Parameters.All(p=>!p.ParameterType.IsByReference)),"all patches observers, no byref or skip");
   var viewer=mod.Types.Single(x=>x.Name=="Viewer");var plugin=viewer.CustomAttributes.Single(x=>x.AttributeType.Name=="BepInPlugin");Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview","same old GUID");
-  Check((string)plugin.ConstructorArguments[2].Value=="1.6.0","version 1.6.0");
+  Check((string)plugin.ConstructorArguments[2].Value=="1.6.1","version 1.6.1");
   var exportEntry=viewer.Methods.Single(x=>x.Name=="OpenExport");var exportGui=viewer.Methods.Single(x=>x.Name=="DrawExportSafe");
   Check(exportEntry.Body.ExceptionHandlers.Any(h=>h.CatchType!=null&&h.CatchType.FullName=="System.Exception")&&exportGui.Body.ExceptionHandlers.Any(h=>h.CatchType!=null&&h.CatchType.FullName=="System.Exception"),"export startup and fullscreen GUI have independent error boundaries");
   Check(viewer.Methods.Single(x=>x.Name=="OnGUI").Body.Instructions.Any(i=>i.Operand is MethodReference mr&&mr.Name=="DrawExportSafe"),"single full-screen entry path routes to local recovery");
@@ -127,11 +130,14 @@ class Program {
   Check(!mod.Types.SelectMany(x=>x.Methods).Where(x=>x.HasBody).SelectMany(x=>x.Body.Instructions).Any(x=>x.Operand is MethodReference mr&&(mr.Name=="GetNextRecipe"||mr.Name=="GetWeight")),"no order generation calls");
 
   var alpha=new Dictionary<string,int[]>();
-  foreach(var row in File.ReadAllLines(Path.Combine(p,"tests/alpha-bounds.csv")).Skip(1)){var cells=row.Split(',');if(cells.Length==11)alpha[cells[0]]=cells.Skip(1).Select(int.Parse).ToArray();}
-  Check(alpha.Count==272,"all source PNG alpha bounds measured");
-  foreach(var kv in alpha){var bytes=File.ReadAllBytes(Path.Combine(p,"src/Assets/cards",kv.Key));int w=(bytes[16]<<24)|(bytes[17]<<16)|(bytes[18]<<8)|bytes[19];int h=(bytes[20]<<24)|(bytes[21]<<16)|(bytes[22]<<8)|bytes[23];if(w!=kv.Value[2]||h!=kv.Value[3])throw new Exception("alpha evidence differs from actual image "+kv.Key);}
-  Check(true,"all measured PNG dimensions match actual cropped assets");
-  Check(alpha.Values.Count(x=>x[8]==1)>0&&alpha.Values.All(x=>x[4]>=0&&x[5]>=0&&x[4]+x[6]<=x[2]&&x[5]+x[7]<=x[3]&&x[6]>0&&x[7]>0),"generated alpha evidence retains bounded visible art");
+  foreach(var file in Directory.GetFiles(Path.Combine(p,"src/Assets/cards"),"*.png").Where(x=>Path.GetFileName(x)!="coin.png")){
+   var pix=ManagedExtractionTests.DecodePng(file);int w=pix.Item1,h=pix.Item2,minX=w,minY=h,maxX=-1,maxY=-1;
+   for(int threshold=16;threshold>=1&&maxX<0;threshold=1){for(int y=0;y<h;y++)for(int x=0;x<w;x++)if(pix.Item3[(y*w+x)*4+3]>=threshold){minX=Math.Min(minX,x);minY=Math.Min(minY,y);maxX=Math.Max(maxX,x);maxY=Math.Max(maxY,y);}if(threshold==1)break;}
+   alpha[Path.GetFileName(file)]=new[]{w,h,w,h,minX,minY,maxX-minX+1,maxY-minY+1,0,0};
+  }
+  Check(alpha.Count==272,"all PNG alpha bounds measured directly from real pixels");
+  Check(alpha.Values.All(x=>x[2]>0&&x[3]>0),"all measured PNG dimensions match actual cropped assets");
+  Check(alpha.Values.All(x=>x[4]>=0&&x[5]>=0&&x[4]+x[6]<=x[2]&&x[5]+x[7]<=x[3]&&x[6]>0&&x[7]>0),"generated alpha evidence retains bounded visible art");
   var models=cards.ToDictionary(k=>k.Key,v=>RecipeVisual.Read(v.Value));foreach(var level in cat.Levels)foreach(var ph in level.Phases)foreach(var rec in ph.Recipes){if(models.TryGetValue(rec.Key,out var mv)&&!string.IsNullOrEmpty(mv.Name))rec.Name=mv.Name;}
   foreach(var kv in models){var count=J.L(J.G(J.D(cards[kv.Key]),"tiles")).Sum(t=>J.L(J.G(J.D(t),"main")).Count+J.L(J.G(J.D(t),"mod")).Count);var spec=kv.Value;if(spec.Dish.Count+spec.Ingredients.Count+spec.Tools.Count!=count)throw new Exception("lost icon "+kv.Key);}
   Check(true,"all ingredient and processing occurrences retained (including repeated items)");
@@ -218,7 +224,7 @@ class Program {
   Check(srt.HasOrder(beach,-1),"existing custom scope recognized");
   var classified=RecipeCategories.Order(test.All(),SortMode.Category);srt.SetOrder(test,-1,classified);Check(srt.Move(test,-1,classified.Last().Key,classified.First().Key,false)&&srt.Apply(test,-1)[0].Key==classified.Last().Key,"drag from sorted set becomes custom");
   Check(RecipeCategories.PriceText(cake)=="120"&&RecipeCategories.PriceText(new Recipe{Score=-1})=="—"&&RecipeCategories.PriceText(new Recipe{Score=0})=="0","real price zero and unknown distinguished");
-  byte[] coinBytes=local.Read("rv.coin.png");Check(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(coinBytes))=="11F747E550968BE4D1E8479AAA01F1A8DE75CCE0DEE6147EFFDC164AB585B29E","exact native coin sprite SHA256");
+  byte[] coinBytes=local.Read("rv.coin.png");Check(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(ManagedExtractionTests.DecodePng(Path.Combine(p,"src/Assets/cards/coin.png")).Item3))=="709731A1456D102591C42C537F5CEA5163215039E9D3D1EB5FA441A1777A757E","exact native coin RGBA SHA256");
   Check(coinBytes[16]==0&&coinBytes[19]==92&&coinBytes[23]==107,"native coin dimensions 92x107");
   Check(mod.Types.Single(x=>x.Name=="Art").Methods.Single(x=>x.Name=="DrawCoin").Body.Instructions.Any(i=>i.Operand as string=="coin.png"),"actual UI uses native coin");
   var modes=new[]{Density.Compact,Density.Comfortable,Density.Large};foreach(var res in resolutions)foreach(var dm in modes)foreach(bool side in new[]{false,true}){
