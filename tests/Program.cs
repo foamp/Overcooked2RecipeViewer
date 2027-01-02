@@ -9,22 +9,27 @@ class Program {
  static int checks;
  static void Check(bool value,string name){if(!value)throw new Exception("FAIL "+name);checks++;Console.WriteLine("PASS "+name);}
  [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
- static void Smoke(string p,string g){
-  var catalog=Catalog.Read(File.ReadAllText(Path.Combine(p,"src/Assets/catalog.json")));
+ static void Smoke(string p,string g,string cacheRoot=null){
+  var root=cacheRoot??Path.Combine(p,"src/Assets");
+  var local=new LocalAssets(root);
+  local.Validate();
+  var catalog=Catalog.Read(local.Text("rv.catalog.json"));
   Check(catalog.Levels.Count>0&&catalog.Recipes.Count>0,"local game catalogue is populated");
-  var art=J.D(J.G(Json.ParseObject(File.ReadAllText(Path.Combine(p,"src/Assets/cards/index.json"))),"cards"));
-  Check(catalog.Recipes.Keys.All(art.ContainsKey)&&catalog.Recipes.Count==art.Count,"all installed recipe identities have local art");
+  var index=Json.ParseObject(local.Text("rv.index.json"));var art=J.D(J.G(index,"cards"));
+  var missing=J.L(J.G(index,"missing")).Select(v=>v as string).ToList();
+  var union=new HashSet<string>(art.Keys,StringComparer.Ordinal);
+  Check(missing.All(k=>!string.IsNullOrEmpty(k)&&union.Add(k))&&union.SetEquals(catalog.Recipes.Keys),"resolved and explicitly missing recipe identities cover the catalogue exactly ("+art.Count+" resolved, "+missing.Count+" missing)");
   using var mod=ModuleDefinition.ReadModule(Path.Combine(p,"src/bin/Release/net35/Overcooked2RecipeViewer.dll"));
   var res=mod.Resources.Select(x=>x.Name).ToHashSet();
-  var local=new LocalAssets(Path.Combine(p,"src/Assets"));local.Validate();Check(res.Count==0,"public DLL has no embedded game resources");
+  Check(res.Count==0,"public DLL has no embedded game resources");
   foreach(var v in art.Values)foreach(var t in J.L(J.G(J.D(v),"tiles")))foreach(var kind in new[]{"main","mod"})foreach(var img in J.L(J.G(J.D(t),kind))){
    string n=Path.GetFileName(J.S(J.G(J.D(img),"src")));
-   if(local.Read("rv."+n)==null||!File.Exists(Path.Combine(p,"src/Assets/cards",n)))throw new IOException("missing sprite: "+n);
+   if(local.Read("rv."+n)==null||!File.Exists(Path.Combine(root,"cards",n)))throw new IOException("missing sprite: "+n);
   }
   Check(true,"all referenced local sprites read from player installation");
   Check(mod.AssemblyReferences.Single(x=>x.Name=="mscorlib").Version.Major==2&&!mod.AssemblyReferences.Any(x=>x.Name=="System.Private.CoreLib"),"net35 runtime contract");
   var plugin=mod.Types.SelectMany(t=>t.CustomAttributes).Single(a=>a.AttributeType.Name=="BepInPlugin");
-  Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview"&&(string)plugin.ConstructorArguments[2].Value=="1.6.1","same plugin GUID and version");
+  Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview"&&(string)plugin.ConstructorArguments[2].Value=="1.6.2","same plugin GUID and version");
   Check(!mod.Types.SelectMany(t=>t.Methods.Concat(t.NestedTypes.SelectMany(n=>n.Methods))).Where(t=>t.HasBody).SelectMany(t=>t.Body.Instructions).Any(i=>i.Operand is MethodReference mr&&mr.DeclaringType.FullName=="System.Threading.Thread"&&mr.Name.Contains("ApartmentState")),"no unsupported managed apartment state");
   Check(File.Exists(Path.Combine(g,"Overcooked2_Data/Managed/Assembly-CSharp.dll")),"local game installation present");
   Console.WriteLine("LOCAL INSTALLATION smoke checks: "+checks+" passed; full regression requires the reference DIY catalogue.");
@@ -33,8 +38,13 @@ class Program {
   if(args.Length<2)throw new ArgumentException("Usage: Tests <source root> <local game directory> [--smoke]");
   string p=Path.GetFullPath(args[0]);
   string g=Path.GetFullPath(args[1]);
+  if(args.Contains("--missing-card-regression")){ManagedExtractionTests.MissingCardRegression(p,g);return;}
   if(args.Contains("--managed-regression")){ManagedExtractionTests.EnsureFixture(p,g);ManagedExtractionTests.Run(p,g);return;}
-  if(args.Contains("--extract-managed")){var outdir=Path.Combine(p,"dist","managed-proof 中文 空格","config",LocalAssets.FolderName);RecipeViewerNext.Extraction.ManagedAssetCache.Prepare(g,outdir,Console.WriteLine);new LocalAssets(outdir).Validate();return;}
+  int cacheArg=Array.IndexOf(args,"--cache-dir");
+  if(cacheArg>=0&&cacheArg+1>=args.Length)throw new ArgumentException("--cache-dir requires a directory");
+  string cache=cacheArg<0?null:Path.GetFullPath(args[cacheArg+1]);
+  if(args.Contains("--extract-managed")){var outdir=cache??Path.Combine(p,"dist","managed-proof 中文 空格","config",LocalAssets.FolderName);RecipeViewerNext.Extraction.ManagedAssetCache.Prepare(g,outdir,Console.WriteLine);new LocalAssets(outdir).Validate();return;}
+  if(args.Contains("--smoke")&&cache!=null){Smoke(p,g,cache);return;}
   ManagedExtractionTests.EnsureFixture(p,g);if(args.Contains("--prepare-fixture"))return;
   if(args.Contains("--smoke")){Smoke(p,g);return;}
   Full(p,g);
@@ -83,7 +93,7 @@ class Program {
   foreach(var cls in game.Types.Where(x=>x.BaseType!=null&&x.BaseType.Name.Contains("Client")&&x.Methods.Any(m=>m.Name=="AddNewOrder"))){foreach(var mth in cls.Methods.Where(x=>x.Name=="AddNewOrder"&&x.HasBody)){Console.WriteLine("CLIENT OVERRIDE "+mth.FullName+" calls base="+mth.Body.Instructions.Any(i=>i.Operand is MethodReference mr&&mr.Name=="AddNewOrder"&&mr.DeclaringType.Name=="ClientOrderControllerBase"));}}
   var ptype=mod.Types.Single(x=>x.Name=="Patches");Check(ptype.Methods.Where(x=>x.Name.EndsWith("Prefix")||x.Name.EndsWith("Postfix")).All(x=>x.ReturnType.FullName=="System.Void"&&x.Parameters.All(p=>!p.ParameterType.IsByReference)),"all patches observers, no byref or skip");
   var viewer=mod.Types.Single(x=>x.Name=="Viewer");var plugin=viewer.CustomAttributes.Single(x=>x.AttributeType.Name=="BepInPlugin");Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview","same old GUID");
-  Check((string)plugin.ConstructorArguments[2].Value=="1.6.1","version 1.6.1");
+  Check((string)plugin.ConstructorArguments[2].Value=="1.6.2","version 1.6.2");
   var exportEntry=viewer.Methods.Single(x=>x.Name=="OpenExport");var exportGui=viewer.Methods.Single(x=>x.Name=="DrawExportSafe");
   Check(exportEntry.Body.ExceptionHandlers.Any(h=>h.CatchType!=null&&h.CatchType.FullName=="System.Exception")&&exportGui.Body.ExceptionHandlers.Any(h=>h.CatchType!=null&&h.CatchType.FullName=="System.Exception"),"export startup and fullscreen GUI have independent error boundaries");
   Check(viewer.Methods.Single(x=>x.Name=="OnGUI").Body.Instructions.Any(i=>i.Operand is MethodReference mr&&mr.Name=="DrawExportSafe"),"single full-screen entry path routes to local recovery");

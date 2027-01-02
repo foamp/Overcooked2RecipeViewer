@@ -54,6 +54,55 @@ internal static class ManagedExtractionTests {
   File.Copy(Path.Combine(generated,"catalog.json"),Path.Combine(fixture,"catalog.json"));
   foreach(var file in Directory.GetFiles(Path.Combine(generated,"cards")))File.Copy(file,Path.Combine(fixture,"cards",Path.GetFileName(file)));
  }
+ internal static void MissingCardRegression(string p,string game){
+  // Reproduce the real report at the extraction boundary, without fabricating game assets.
+  // This installation does not contain the two reported recipe definitions; use its authentic
+  // mounted bundles but append synthetic catalogue identities from the report.
+  var test=Path.Combine(p,"dist","missing-card-regression",Guid.NewGuid().ToString("N"));
+  var root=Path.Combine(test,LocalAssets.FolderName);
+  var cardsDir=Path.Combine(root,"cards");Directory.CreateDirectory(cardsDir);
+  var db=new AssetDatabase();var extractor=new CatalogExtractor(game,db);
+  var metadata=extractor.Read(Console.WriteLine);
+  var levels=X.L(metadata,"catalog");var baseline=Catalog.Read(Json.Serialize(metadata,false));
+  string corn="1000054|FriedMixedCornCake",potato="1000048|FriedMixedPotatoCake";
+  var missingRecipes=new List<object>{
+   X.O("uid",1000054,"rawName","FriedMixedCornCake","displayName","FriedMixedCornCake","baseScore",100),
+   X.O("uid",1000048,"rawName","FriedMixedPotatoCake","displayName","FriedMixedPotatoCake","baseScore",100)};
+  Check(!baseline.Recipes.ContainsKey(corn)&&!baseline.Recipes.ContainsKey(potato),"simulation only: reported identities not present in local real game");
+  levels.Add(X.O("levelKey","simulated_missing","sceneName","simulated_missing","scenes",new List<object>{"simulated_missing"},"displayName","Simulated missing cards","groupName","test","phases",new List<object>{X.O("phaseIndex",0,"title","main","recipes",missingRecipes)}));
+  metadata["catalog"]=levels;X.Save(Path.Combine(root,"catalog.json"),metadata);
+  var logs=new List<string>();new CardExtractor(game,cardsDir,extractor,metadata).Write(s=>{logs.Add(s);Console.WriteLine(s);});
+  var local=new LocalAssets(root);local.Validate();var catalogue=Catalog.Read(local.Text("rv.catalog.json"));
+  var indexPath=Path.Combine(cardsDir,"index.json");var index=Read(indexPath);
+  var cards=J.D(index["cards"]);var missing=J.L(index["missing"]);
+  Check(catalogue.Recipes.Count==baseline.Recipes.Count+2&&catalogue.Recipes.ContainsKey(corn)&&catalogue.Recipes.ContainsKey(potato),"simulated known identities retained with actual catalogue");
+  Check(missing.Count==2&&missing.Contains(corn)&&missing.Contains(potato)&&!cards.ContainsKey(corn)&&!cards.ContainsKey(potato),"missing list exact, no fabricated cards");
+  Check(cards.Count==baseline.Recipes.Count&&baseline.Recipes.Keys.All(cards.ContainsKey),"all other genuine card identities preserved");
+  Check(logs.Any(l=>l.Contains("WARNING: Missing recipe cards")&&l.Contains(corn)&&l.Contains(potato)),"generation logs precise missing keys and continues");
+  var recipes=new List<Recipe>{catalogue.Recipes[corn],catalogue.Recipes[potato],catalogue.Recipes[cards.Keys.First()]};
+  var json=local.Text("rv.index.json");Func<string,byte[]> get=n=>local.Read("rv."+n);
+  var png=Path.Combine(test,"missing.png");PngExport.Build(png,"Missing card regression",recipes,json,get,new List<int>{3});
+  Check(File.Exists(png)&&ExportDocument.Dimension(File.ReadAllBytes(png),16)>0,"detail PNG includes missing and genuine cards");
+  var html=System.Text.Encoding.UTF8.GetString(ExportDocument.Html("Missing card regression",recipes,new List<int>{3},json,File.ReadAllBytes(png),new ExportAppearance()));
+  Check(html.Contains("FriedMixedCornCake")&&html.Contains("FriedMixedPotatoCake")&&html.Contains("图卡暂缺")&&html.Contains("data:image/png;base64,"),"shared offline HTML retains names and explicit missing warning");
+  var portable=PortableExport.Build("Missing card regression",recipes,null,json,get);
+  Check(portable.Contains("FriedMixedCornCake")&&portable.Contains("FriedMixedPotatoCake")&&portable.Contains("食材 · 暂无法读取"),"portable HTML retains names and no fabricated ingredient data");
+  void Reject(Action<Dictionary<string,object>> mutate,string reason){
+   var invalid=Json.ParseObject(json);mutate(invalid);X.Save(indexPath,invalid);
+   bool failed=false;try{local.Validate();}catch(IOException){failed=true;}
+   Check(failed,reason);File.WriteAllText(indexPath,json);
+  }
+  Reject(i=>J.L(i["missing"]).Add(corn),"duplicate missing identity rejected");
+  Reject(i=>J.L(i["missing"]).Add(cards.Keys.First()),"overlapping missing and recovered identity rejected");
+  Reject(i=>J.L(i["missing"]).Add("999999|NotInCatalogue"),"unknown missing identity rejected");
+  Reject(i=>J.L(i["missing"]).Remove(corn),"undeclared missing identity rejected");
+  Reject(i=>J.D(J.D(i["cards"])[cards.Keys.First()])["tiles"]=new List<object>(),"empty claimed real card rejected");
+  Reject(i=>J.D(J.D(i["cards"])[cards.Keys.First()])["uid"]=123,"mismatched real identity rejected");
+  var coin=Path.Combine(cardsDir,"coin.png");byte[] bytes=File.ReadAllBytes(coin);bytes[bytes.Length/2]^=128;File.WriteAllBytes(coin,bytes);
+  bool corrupt=false;try{local.Validate();}catch(IOException){corrupt=true;}Check(corrupt,"missing-card tolerance does not excuse corrupt real PNG");
+  bytes[bytes.Length/2]^=128;File.WriteAllBytes(coin,bytes);local.Validate();
+  Console.WriteLine("MISSING CARD REGRESSION "+checks+" checks passed. Evidence: "+test);
+ }
  internal static void Run(string p,string g){
   var test=Path.Combine(p,"dist","managed-proof 中文 空格");var config=Path.Combine(test,"config");var root=Path.Combine(config,LocalAssets.FolderName);Directory.CreateDirectory(config);
   string sentinel=Path.Combine(config,"preserve-proof.txt");File.WriteAllText(sentinel,"keep unchanged");

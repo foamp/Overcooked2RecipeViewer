@@ -45,8 +45,19 @@ namespace RecipeViewerNext {
   public void Validate(){
    var c=Catalog.Read(Text("rv.catalog.json"));
    var index=OC2CustomOrderMod.Config.SimpleJson.ParseObject(Text("rv.index.json"));var data=J.D(J.G(index,"cards"));
-   if(c.Levels.Count==0||c.Recipes.Count==0||data.Count!=c.Recipes.Count)throw new IOException("Incomplete local recipe catalogue.");
-   foreach(var key in c.Recipes.Keys)if(!data.ContainsKey(key))throw new IOException("Missing local recipe entry.");
+   if(c.Levels.Count==0||c.Recipes.Count==0)throw new IOException("Incomplete local recipe catalogue.");
+   var missing=new HashSet<string>(StringComparer.Ordinal);
+   foreach(var value in J.L(J.G(index,"missing"))){
+    string key=value as string;
+    if(string.IsNullOrEmpty(key)||!c.Recipes.ContainsKey(key)||data.ContainsKey(key)||!missing.Add(key))throw new IOException("Invalid missing recipe entry: "+key);
+   }
+   if(data.Count==0||data.Count+missing.Count!=c.Recipes.Count)throw new IOException("Incomplete local recipe catalogue.");
+   foreach(var key in c.Recipes.Keys)if(!data.ContainsKey(key)&&!missing.Contains(key))throw new IOException("Missing local recipe entry: "+key);
+   foreach(var entry in data){
+    var card=J.D(entry.Value);var tiles=J.L(J.G(card,"tiles"));
+    if(!c.Recipes.ContainsKey(entry.Key)||J.I(J.G(card,"uid"))!=c.Recipes[entry.Key].Uid||J.S(J.G(card,"rawName"))!=c.Recipes[entry.Key].Raw||
+       tiles.Count==0||J.L(J.G(J.D(tiles[0]),"main")).Count==0)throw new IOException("Invalid local recipe card: "+entry.Key);
+   }
    var checkedFiles=new Dictionary<string,string>(StringComparer.Ordinal);
    foreach(var card in data.Values)foreach(var tile in J.L(J.G(J.D(card),"tiles")))foreach(var kind in new[]{"main","mod"})foreach(var icon in J.L(J.G(J.D(tile),kind)))ValidateIcon(J.D(icon),checkedFiles);
    var theme=J.D(J.G(index,"theme"));foreach(var key in new[]{"top","lower"}){object v;if(!theme.TryGetValue(key,out v))throw new IOException("Missing recipe card background.");ValidateIcon(J.D(v),checkedFiles);}

@@ -276,7 +276,7 @@ namespace RecipeViewerNext {
     return;
    }
    GUI.Label(Art.R(p.DishLabel,x,y),dish>0?"成品":"图卡暂缺",mini);
-   GUI.Label(Art.R(p.IngredientsLabel,x,y),p.HasIngredients?"食材  "+ing:"食材未列",category);
+   GUI.Label(Art.R(p.IngredientsLabel,x,y),p.HasIngredients?"食材  "+ing:dish==0?"食材暂无法读取":"食材未列",category);
    if(p.HasTools)GUI.Label(Art.R(p.ToolsLabel,x,y),"加工  "+tools,category);
   }
  }

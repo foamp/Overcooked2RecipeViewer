@@ -93,6 +93,13 @@ namespace RecipeViewerNext.Extraction {
    X.Require(rows.Count>0&&X.L(X.D(rows[0]),"main").Count>0,"Empty recipe card");string label;Labels.TryGetValue(name,out label);
    return X.O("uid",uid,"rawName",name,"kind",kind,"tiles",rows,"spriteCount",rows.Sum(t=>X.L(X.D(t),"main").Count+X.L(X.D(t),"mod").Count),"sourceBundle",Path.GetFileName(f.BundlePath),"displayName",label);
   }
+  void TryCustomCard(AssetRef r,string category){
+   string key="unknown";
+   try{
+    var q=X.Obj(r);int uid=X.I(q,"uID");string name=X.S(q,"recipeName");key=X.Key(uid,name);
+    if(wanted.Contains(key)&&!cards.ContainsKey(key))cards[key]=Descriptor(r.File,uid,name,"diy-descriptor",CustomTiles(r,q));
+   }catch(Exception e){Warn(category,key+": "+e.Message);}
+  }
   internal void Write(Action<string> report){
    Directory.CreateDirectory(output);bool coin=false;
    foreach(var f in native.OrderBy(f=>Path.GetFileName(f.BundlePath)!="bundle22").ThenBy(f=>f.BundlePath,StringComparer.Ordinal).ThenBy(f=>f.Name,StringComparer.Ordinal)){
@@ -101,16 +108,29 @@ namespace RecipeViewerNext.Extraction {
    }X.Require(coin,"Native coin_icon not found");report("Native coin resolved");
    foreach(var f in native){
     foreach(var id in f.Typed("m_topDisplayConfig"))try{var v=f.Object(id);foreach(var part in new[]{"top","lower"}){var r=db.Resolve(f,X.G(X.D(X.G(v,part=="top"?"m_topDisplayConfig":"m_displayConfig")),"m_background"));string name=X.S(X.Obj(r),"#427");if(name=="Recipe_Background"||name=="Top_Recipe_Background")theme[part]=Sprite(r,true);}}catch(Exception e){Warn("native background",e.Message);}
-    foreach(var id in f.Typed("m_orderGuiDescription"))try{var v=f.Object(id);int uid=X.I(v,"m_uID");string name=X.S(v,"#427"),key=X.Key(uid,name);if(wanted.Contains(key)&&!cards.ContainsKey(key))cards[key]=Descriptor(f,uid,name,"native-order-gui",RealTiles(f,v));}catch(Exception e){Warn("native recipe",e.Message);}
+    foreach(var id in f.Typed("m_orderGuiDescription"))try{var v=f.Object(id);int uid=X.I(v,"m_uID");string name=X.S(v,"#427"),key=X.Key(uid,name);if(wanted.Contains(key)&&!cards.ContainsKey(key))try{cards[key]=Descriptor(f,uid,name,"native-order-gui",RealTiles(f,v));}catch(Exception e){Warn("native recipe",key+": "+e.Message);}}catch(Exception e){Warn("native recipe",e.Message);}
    }report("Official recipe cards resolved: "+cards.Count);
-   foreach(var f in infos)foreach(var id in f.Typed("levelNameZH"))try{var v=f.Object(id);foreach(var rr in X.L(v,"recipes"))try{var r=db.Resolve(f,rr);var q=X.Obj(r);int uid=X.I(q,"uID");string name=X.S(q,"recipeName"),key=X.Key(uid,name);if(wanted.Contains(key)&&!cards.ContainsKey(key))cards[key]=Descriptor(r.File,uid,name,"diy-descriptor",CustomTiles(r,q));}catch(Exception e){Warn("DIY recipe",e.Message);}}catch(Exception e){Warn("DIY level",e.Message);}
-   var missing=wanted.Where(k=>!cards.ContainsKey(k)).ToList();X.Require(missing.Count==0,"Missing recipe cards: "+string.Join(",",missing.ToArray()));X.Require(theme.ContainsKey("top")&&theme.ContainsKey("lower"),"Native backgrounds missing");report("All recipe card references resolved: "+cards.Count);
+   foreach(var f in infos)foreach(var id in f.Typed("levelNameZH"))try{var v=f.Object(id);foreach(var rr in X.L(v,"recipes"))try{var r=db.Resolve(f,rr);TryCustomCard(r,"DIY recipe");}catch(Exception e){Warn("DIY recipe",Path.GetFileName(f.BundlePath)+": "+e.Message);}}catch(Exception e){Warn("DIY level",e.Message);}
+   // A lost direct icon reference need not mean that the actual recipe is unavailable:
+   // common and info bundles can contain another complete definition with the same UID AND name.
+   // Never infer a dish image from a similar name or from a different recipe.
+   if(wanted.Any(k=>!cards.ContainsKey(k))){
+    foreach(var f in db.Files.Concat(infos).Distinct())foreach(var id in f.Typed("recipeName"))
+     TryCustomCard(new AssetRef{File=f,Id=id},"DIY recovery");
+   }
+   var missing=wanted.Where(k=>!cards.ContainsKey(k)).OrderBy(k=>k,StringComparer.Ordinal).ToList();
+   X.Require(theme.ContainsKey("top")&&theme.ContainsKey("lower"),"Native backgrounds missing");
+   report("Resolved recipe cards: "+cards.Count+" / "+wanted.Count);
+   if(missing.Count>0){
+    report("WARNING: Missing recipe cards (name and score retained): "+string.Join(",",missing.ToArray()));
+    foreach(var category in warnings)foreach(var warning in category.Value)report("WARNING ["+category.Key+"] "+warning);
+   }
    // Only write images actually referenced by the final card index or coin.
    var used=new HashSet<string>(StringComparer.Ordinal){"coin.png"};foreach(var v in theme.Values)used.Add(Path.GetFileName(X.S(X.D(v),"src")));foreach(var c in cards.Values)foreach(var tile in X.L(c,"tiles"))foreach(var z in X.L(X.D(tile),"main").Concat(X.L(X.D(tile),"mod")))used.Add(Path.GetFileName(X.S(X.D(z),"src")));
    foreach(var name in used.OrderBy(x=>x,StringComparer.Ordinal)){var raw=rawSprites[name];int[] hint;Hints.TryGetValue(raw.RawHash,out hint);var img=TexturePixels.Normalize(raw.Image,raw.Background,hint==null?0:hint[0],hint==null?0:hint[1]);File.WriteAllBytes(Path.Combine(output,name),TexturePixels.Png(img));foreach(var v in raw.References){v["width"]=img.Width;v["height"]=img.Height;}}
    var result=new Dictionary<string,object>();foreach(var k in cards.Keys.OrderBy(x=>x,StringComparer.Ordinal))result[k]=cards[k];
    var w=new Dictionary<string,object>();foreach(var x in warnings)w[x.Key]=x.Value;
-   X.Save(Path.Combine(output,"index.json"),X.O("version",1,"source","Installed Unity recipe sprites and native order-card backgrounds","wanted",wanted.Count,"count",cards.Count,"theme",theme,"cards",result,"missing",new List<object>(),"warnings",w));report("Normalized "+used.Count+" local PNGs");
+   X.Save(Path.Combine(output,"index.json"),X.O("version",1,"source","Installed Unity recipe sprites and native order-card backgrounds","wanted",wanted.Count,"count",cards.Count,"theme",theme,"cards",result,"missing",missing.Cast<object>().ToList(),"warnings",w));report("Normalized "+used.Count+" local PNGs");
   }
  }
 }

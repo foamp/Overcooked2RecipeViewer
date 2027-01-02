@@ -7,7 +7,8 @@ namespace RecipeViewerNext {
   private readonly Dictionary<string,RecipeVisual> entries=new Dictionary<string,RecipeVisual>(StringComparer.Ordinal);
   private readonly Dictionary<string,Texture2D> textures=new Dictionary<string,Texture2D>();
   private readonly Dictionary<string,object> theme;
-  public Art(string json){var d=Json.ParseObject(json);theme=J.D(J.G(d,"theme"));foreach(var kv in J.D(J.G(d,"cards")))entries[kv.Key]=RecipeVisual.Read(kv.Value);}
+  internal readonly int MissingCount;
+  public Art(string json){var d=Json.ParseObject(json);theme=J.D(J.G(d,"theme"));MissingCount=J.L(J.G(d,"missing")).Count;foreach(var kv in J.D(J.G(d,"cards")))entries[kv.Key]=RecipeVisual.Read(kv.Value);}
   public string Name(Recipe r){RecipeVisual v;if(entries.TryGetValue(r.Key,out v)&&!string.IsNullOrEmpty(v.Name))return v.Name;return r.Name;}
   public RecipeVisual Visual(Recipe r,OrderDefinitionNode fallback){RecipeVisual v;if(entries.TryGetValue(r.Key,out v))return v;v=new RecipeVisual{Name=r.Name};if(fallback==null||fallback.m_orderGuiDescription==null)return v;var tiles=fallback.m_orderGuiDescription;
    for(int i=0;i<tiles.Length;i++){var d=tiles[i];if(d==null||d.m_tileDefinition==null)continue;var main=d.m_tileDefinition.m_mainPictures;var mods=d.m_tileDefinition.m_modifierPictures;if(main!=null)foreach(var s in main)if(s!=null)(i==0?v.Dish:v.Ingredients).Add(new IconSpec{Native=s,Name=s.name,Role=i==0?IconRole.Dish:IconRole.Ingredient,Group=i-1});if(mods!=null)foreach(var s in mods)if(s!=null)v.Tools.Add(new IconSpec{Native=s,Name=s.name,Role=IconRole.Tool,Group=i-1});}return v;}
