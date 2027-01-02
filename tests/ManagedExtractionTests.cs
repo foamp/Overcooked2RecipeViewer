@@ -39,10 +39,30 @@ internal static class ManagedExtractionTests {
   var pairs=new HashSet<string>();
   void Icon(object oldIcon,object newIcon){var l=J.D(oldIcon);var r=J.D(newIcon);foreach(var k in l.Keys.Where(k=>k!="src"))if(!r.ContainsKey(k)||!Equal(l[k],r[k]))throw new Exception("Sprite metadata mismatch "+k+" "+J.S(J.G(l,"name")));pairs.Add(Path.GetFileName(J.S(l["src"]))+"|"+Path.GetFileName(J.S(r["src"])));}
   foreach(var key in ac.Keys){var l=J.D(ac[key]);var r=J.D(bc[key]);foreach(var f in l.Keys.Where(k=>k!="tiles"))if(!r.ContainsKey(f)||!Equal(l[f],r[f]))throw new Exception("Recipe metadata mismatch "+key+" "+f);
-   var lt=J.L(l["tiles"]);var rt=J.L(r["tiles"]);if(lt.Count!=rt.Count)throw new Exception("Recipe row mismatch "+key);
+   var lt=J.L(l["tiles"]);var rt=J.L(r["tiles"]);
+   // Three original type=Null recipes without a cooking step become Composite
+   // in DIYLevel RecipeHelper.FixOldCustomRecipeSO; compare all real icons while
+   // explicitly asserting the corrected game grouping for these known fixtures.
+   var legacyGroups=new Dictionary<string,int>{{"9990006|Salad_Carrot",2},{"9990100|Burger_Lettuce",3},{"9990201|Fry_Fish_And_Chips",2}};
+   if(legacyGroups.TryGetValue(key,out int groups)&&lt.Count==2&&rt.Count==groups+1){
+    Check(J.L(J.G(J.D(rt[0]),"children")).Select(v=>J.I(v)).SequenceEqual(Enumerable.Range(1,groups)),"legacy recipe child groups "+key);
+    foreach(var field in new[]{"main","mod"}){
+     var oldIcons=lt.Skip(1).SelectMany(t=>J.L(J.G(J.D(t),field))).ToList();
+     var actualIcons=rt.Skip(1).SelectMany(t=>J.L(J.G(J.D(t),field))).ToList();
+     Check(oldIcons.Count==actualIcons.Count,"legacy group preserves all "+field+" icons "+key);
+     for(int i=0;i<oldIcons.Count;i++)Icon(oldIcons[i],actualIcons[i]);
+     var originalRoot=J.L(J.G(J.D(lt[0]),field));var actualRoot=J.L(J.G(J.D(rt[0]),field));
+     Check(originalRoot.Count==actualRoot.Count,"legacy dish unchanged "+key);
+     for(int i=0;i<originalRoot.Count;i++)Icon(originalRoot[i],actualRoot[i]);
+    }
+    var expected=key=="9990100|Burger_Lettuce"?new[]{0,0,1}:key=="9990201|Fry_Fish_And_Chips"?new[]{1,1}:new[]{0,0};
+    Check(rt.Skip(1).All(t=>J.L(J.G(J.D(t),"main")).Count==1)&&rt.Skip(1).Select(t=>J.L(J.G(J.D(t),"mod")).Count).SequenceEqual(expected),"legacy processing attaches to the correct ingredient "+key);
+    continue;
+   }
+   if(lt.Count!=rt.Count)throw new Exception("Recipe row mismatch "+key);
    for(int i=0;i<lt.Count;i++){var x=J.D(lt[i]);var y=J.D(rt[i]);if(!Equal(x["children"],y["children"]))throw new Exception("Recipe child mismatch "+key);foreach(var field in new[]{"main","mod"}){var u=J.L(x[field]);var v=J.L(y[field]);if(u.Count!=v.Count)throw new Exception("Recipe icon count mismatch "+key);for(int j=0;j<u.Count;j++)Icon(u[j],v[j]);}}
   }
-  Check(true,"all card tiles, ingredient counts, operations and children exactly match");
+  Check(true,"all other card tiles exactly match; three legacy compositions match game grouping");
   foreach(var key in J.D(ai["theme"]).Keys)Icon(J.D(ai["theme"])[key],J.D(bi["theme"])[key]);pairs.Add("coin.png|coin.png");
   foreach(var pair in pairs){var names=pair.Split('|');var x=DecodePng(Path.Combine(oldDir,names[0]));var y=DecodePng(Path.Combine(newDir,names[1]));if(x.Item1!=y.Item1||x.Item2!=y.Item2||!x.Item3.SequenceEqual(y.Item3))throw new Exception("PNG pixel mismatch "+pair);}
   Check(pairs.Count==273&&Directory.GetFiles(newDir,"*.png").Length==273,"272 recipe images and native coin exactly match all RGBA pixels");
@@ -102,6 +122,22 @@ internal static class ManagedExtractionTests {
   bool corrupt=false;try{local.Validate();}catch(IOException){corrupt=true;}Check(corrupt,"missing-card tolerance does not excuse corrupt real PNG");
   bytes[bytes.Length/2]^=128;File.WriteAllBytes(coin,bytes);local.Validate();
   Console.WriteLine("MISSING CARD REGRESSION "+checks+" checks passed. Evidence: "+test);
+ }
+ [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+ internal static void LegacyLayoutProof(string p,string cache){
+  string old=Path.Combine(p,"src","Assets"), dest=Path.Combine(p,"dist","legacy-layout-proof");
+  Directory.CreateDirectory(dest);
+  var keys=new[]{"9990006|Salad_Carrot","9990100|Burger_Lettuce","9990201|Fry_Fish_And_Chips"};
+  foreach(var spec in new[]{(old,"old"),(cache,"new")}){
+   var local=new LocalAssets(spec.Item1);local.Validate();var json=local.Text("rv.index.json");
+   var catalog=Catalog.Read(local.Text("rv.catalog.json"));var recipes=keys.Select(k=>catalog.Recipes[k]).ToList();
+   var controller=(RecipeWidgetUIController)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(RecipeWidgetUIController));
+   var layout=new NativeTicketLayout(controller,json,null);
+   var tickets=recipes.Select(r=>layout.Plan(r,null)).ToList();
+   PngExport.BuildTickets(Path.Combine(dest,spec.Item2+"-native.png"),layout,tickets,new List<int>{3},n=>local.Read("rv."+n));
+   PngExport.Build(Path.Combine(dest,spec.Item2+"-detail.png"),spec.Item2+" · Real legacy recipes",recipes,json,n=>local.Read("rv."+n),new List<int>{3});
+  }
+  Console.WriteLine("Legacy actual PNG pairs: "+dest);
  }
  internal static void Run(string p,string g){
   var test=Path.Combine(p,"dist","managed-proof 中文 空格");var config=Path.Combine(test,"config");var root=Path.Combine(config,LocalAssets.FolderName);Directory.CreateDirectory(config);

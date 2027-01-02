@@ -500,7 +500,169 @@ namespace RecipeViewerNext.Extraction
     {
         public List<AssetFile> Files = new List<AssetFile>();
         public Dictionary<string, AssetFile> ByBundle = new Dictionary<string, AssetFile>(StringComparer.Ordinal);
-        private readonly Dictionary<string, AssetFile> byName = new Dictionary<string, AssetFile>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<AssetFile>> byName = new Dictionary<string, List<AssetFile>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<AssetFile>> bundlesByPath = new Dictionary<string, List<AssetFile>>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> mountedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> mapDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> indexedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<string>> lazyByName = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        public void RegisterMapDirectory(string path) { mapDirs.Add(System.IO.Path.GetFullPath(path)); }
+        private static bool SameDir(AssetFile file, string dir) { return StringComparer.OrdinalIgnoreCase.Equals(System.IO.Path.GetDirectoryName(file.BundlePath), dir); }
+        private static bool SerializedEntry(string name)
+        {
+            return name.IndexOf('/') < 0 && !name.EndsWith(".ress", StringComparison.OrdinalIgnoreCase)
+                   && !name.EndsWith(".resource", StringComparison.OrdinalIgnoreCase);
+        }
+        // The filesystem inventory records only serialized-entry names from UnityFS block tables.
+        // A scene's object table and texture blocks are read only when a reference actually needs it.
+        private void IndexDirectory(string dir)
+        {
+            if (!mapDirs.Contains(dir) || !indexedDirs.Add(dir)) return;
+            string[] files;
+            try { files = Directory.GetFiles(dir); }
+            catch (IOException) { return; }
+            catch (UnauthorizedAccessException) { return; }
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+            foreach (string path in files)
+            {
+                if (bundlesByPath.ContainsKey(path)) continue;
+                try
+                {
+                    using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        if (stream.Length < 8 || Encoding.ASCII.GetString(AssetBundleFile.ReadAt(stream, 0, 8)) != "UnityFS\0") continue;
+                    }
+                    AssetBundleFile bundle = new AssetBundleFile(this, path);
+                    foreach (string name in bundle.Names)
+                    {
+                        if (!SerializedEntry(name)) continue;
+                        List<string> locations;
+                        if (!lazyByName.TryGetValue(name, out locations)) lazyByName[name] = locations = new List<string>();
+                        if (!locations.Contains(path)) locations.Add(path);
+                    }
+                }
+                catch (IOException) { /* not a readable supported bundle */ }
+                catch (UnauthorizedAccessException) { /* unavailable local dependency */ }
+            }
+        }
+        private void LoadIndexed(string name, string scope)
+        {
+            List<string> paths;
+            if (!lazyByName.TryGetValue(name, out paths)) return;
+            foreach (string path in paths)
+            {
+                if (scope != null && !StringComparer.OrdinalIgnoreCase.Equals(System.IO.Path.GetDirectoryName(path), scope)) continue;
+                try { ReadBundle(path); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        private static AssetFile SelectFile(List<AssetFile> candidates, Predicate<AssetFile> predicate, string name, long id)
+        {
+            AssetFile selected = null;
+            if (candidates == null) return null;
+            foreach (AssetFile c in candidates)
+            {
+                if (!predicate(c) || !c.Contains(id)) continue;
+                if (selected != null && selected != c)
+                    throw AssetReader.Bad("Ambiguous external reference " + name + "/" + id.ToString(CultureInfo.InvariantCulture));
+                selected = c;
+            }
+            return selected;
+        }
+        private AssetFile External(AssetFile from, string name, long id)
+        {
+            List<AssetFile> candidates;
+            byName.TryGetValue(name, out candidates);
+            // Other serialized files in the source bundle and the same map package have priority.
+            AssetFile found = SelectFile(candidates, c => StringComparer.OrdinalIgnoreCase.Equals(c.BundlePath, from.BundlePath), name, id);
+            if (found != null) return found;
+            string dir = System.IO.Path.GetDirectoryName(from.BundlePath);
+            IndexDirectory(dir);LoadIndexed(name, dir);byName.TryGetValue(name, out candidates);
+            found = SelectFile(candidates, c => SameDir(c, dir), name, id);
+            if (found != null) return found;
+            found = SelectFile(candidates, c => mountedPaths.Contains(c.BundlePath), name, id);
+            if (found != null) return found;
+            // A cross-map dependency may be present in another info or private bundle. Index names only;
+            // do not choose a same-name asset from a second package when the identity is ambiguous.
+            foreach (string mapDir in mapDirs) IndexDirectory(mapDir);
+            LoadIndexed(name, null);byName.TryGetValue(name, out candidates);
+            found = SelectFile(candidates, c => true, name, id);
+            if (found == null) throw AssetReader.Bad("Missing external reference " + name + "/" + id.ToString(CultureInfo.InvariantCulture));
+            return found;
+        }
+        private AssetRef NamedIn(IEnumerable<string> paths, string asset, bool sprite)
+        {
+            AssetRef result = null;
+            foreach (string path in paths)
+            {
+                foreach (AssetFile file in ReadBundle(path))
+                {
+                    object ptr;
+                    // Scene files may not have an AssetBundle object. Other entries still can.
+                    Dictionary<string, object> map;
+                    try { map = file.AssetMap(); } catch (IOException) { continue; }
+                    if (!map.TryGetValue(asset, out ptr)) continue;
+                    AssetRef current = Resolve(file, ptr);
+                    if (current == null) continue;
+                    if (sprite && current.File.ClassId(current.Id) == 28)
+                    {
+                        // Unity's LoadAssetWithSubAssets<Sprite> returns the imported Sprite, not
+                        // the entire source texture. Follow the asset's preload list in order and
+                        // only accept a Sprite whose render data points to this exact Texture2D.
+                        foreach (object preload in file.AssetPreloads(asset))
+                        {
+                            AssetRef sub;
+                            try { sub = Resolve(file, preload); } catch (IOException) { continue; }
+                            if (sub == null || sub.File.ClassId(sub.Id) != 213) continue;
+                            Dictionary<string, object> obj;
+                            try { obj = sub.File.Object(sub.Id); } catch (IOException) { continue; }
+                            object render, texture;
+                            if (!obj.TryGetValue("m_RD", out render)) continue;
+                            var data = render as Dictionary<string, object>;
+                            if (data == null || !data.TryGetValue("texture", out texture)) continue;
+                            AssetRef tex;
+                            try { tex = Resolve(sub.File, texture); } catch (IOException) { continue; }
+                            if (tex != null && tex.File == current.File && tex.Id == current.Id) { current = sub; break; }
+                        }
+                    }
+                    if (sprite && current.File.ClassId(current.Id) != 213 && current.File.ClassId(current.Id) != 28)
+                        throw AssetReader.Bad("Named icon is not a Sprite or texture " + asset);
+                    if (result != null && (result.File != current.File || result.Id != current.Id))
+                        throw AssetReader.Bad("Ambiguous bundled asset " + asset);
+                    result = current;
+                }
+            }
+            return result;
+        }
+        public AssetRef ResolveNamedAsset(AssetFile from, string bundle, string asset, bool sprite = false)
+        {
+            if (from == null || string.IsNullOrEmpty(bundle) || System.IO.Path.GetFileName(bundle) != bundle
+                || bundle == "." || bundle == ".." || bundle.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0
+                || bundle.Contains("/") || bundle.Contains("\\") || string.IsNullOrEmpty(asset))
+                throw AssetReader.Bad("Invalid named asset reference");
+            asset = asset.Replace('\\', '/').ToLowerInvariant();
+            string dir = System.IO.Path.GetDirectoryName(from.BundlePath), scoped = System.IO.Path.Combine(dir, bundle);
+            if (File.Exists(scoped))
+            {
+                AssetRef local = NamedIn(new[] { scoped }, asset, sprite);
+                if (local != null) return local;
+            }
+            var global = new List<string>();
+            foreach (string path in mountedPaths)
+                if (StringComparer.OrdinalIgnoreCase.Equals(System.IO.Path.GetFileName(path), bundle)) global.Add(path);
+            AssetRef shared = NamedIn(global, asset, sprite);
+            if (shared != null) return shared;
+            var dependencies = new List<string>();
+            foreach (string mapDir in mapDirs)
+            {
+                string path = System.IO.Path.Combine(mapDir, bundle);
+                if (!StringComparer.OrdinalIgnoreCase.Equals(path, scoped) && File.Exists(path)) dependencies.Add(path);
+            }
+            AssetRef external = NamedIn(dependencies, asset, sprite);
+            if (external != null) return external;
+            throw AssetReader.Bad("Missing bundled asset " + bundle + ":" + asset);
+        }
         private readonly Dictionary<AssetBundleFile.Block, LinkedListNode<CachedBlock>> blockCache =
             new Dictionary<AssetBundleFile.Block, LinkedListNode<CachedBlock>>();
         private readonly LinkedList<CachedBlock> blockLru = new LinkedList<CachedBlock>();
@@ -565,24 +727,37 @@ namespace RecipeViewerNext.Extraction
         }
         public List<AssetFile> ReadBundle(string path)
         {
+            path = System.IO.Path.GetFullPath(path);
+            List<AssetFile> result;
+            if (bundlesByPath.TryGetValue(path, out result)) return result;
             AssetBundleFile bundle = new AssetBundleFile(this, path);
-            List<AssetFile> result = new List<AssetFile>();
+            result = new List<AssetFile>();
             foreach (string name in bundle.Names)
-                if (name.IndexOf('/') < 0 && !name.EndsWith(".ress", StringComparison.OrdinalIgnoreCase)
-                    && !name.EndsWith(".resource", StringComparison.OrdinalIgnoreCase))
-                    result.Add(new AssetFile(this, bundle, name));
+                if (SerializedEntry(name)) result.Add(new AssetFile(this, bundle, name));
             // Register references only after all serialized files were parsed successfully.
-            foreach (AssetFile asset in result) byName[asset.Name] = asset;
+            bundlesByPath.Add(path, result);
+            foreach (AssetFile asset in result)
+            {
+                List<AssetFile> candidates;
+                if (!byName.TryGetValue(asset.Name, out candidates)) byName[asset.Name] = candidates = new List<AssetFile>();
+                candidates.Add(asset);
+            }
             return result;
         }
         public void Mount(IEnumerable<string> paths)
         {
             foreach (string path in paths)
-                foreach (AssetFile asset in ReadBundle(path))
+            {
+                string full = System.IO.Path.GetFullPath(path);
+                if (mountedPaths.Contains(full)) continue;
+                var assets = ReadBundle(full);
+                mountedPaths.Add(full);
+                foreach (AssetFile asset in assets)
                 {
                     Files.Add(asset);
                     ByBundle[System.IO.Path.GetFileName(asset.BundlePath)] = asset;
                 }
+            }
         }
         public AssetRef Resolve(AssetFile from, object pointer)
         {
@@ -594,8 +769,7 @@ namespace RecipeViewerNext.Extraction
             if (p[0] != 0)
             {
                 if (p[0] < 0 || p[0] >= from.Externals.Count) throw AssetReader.Bad("External pointer index out of range");
-                if (!byName.TryGetValue(from.Externals[(int)p[0]], out file))
-                    throw AssetReader.Bad("Missing external reference " + from.Externals[(int)p[0]]);
+                file = External(from, from.Externals[(int)p[0]], p[1]);
             }
             if (!file.Contains(p[1])) throw AssetReader.Bad("Unresolved object " + p[1].ToString(CultureInfo.InvariantCulture) + " in " + file.Name);
             return new AssetRef { File = file, Id = p[1] };
@@ -803,6 +977,15 @@ namespace RecipeViewerNext.Extraction
             return value;
         }
         private Dictionary<string, object> assetMap;
+        private Dictionary<string, int[]> preloadRanges;
+        private List<object> preloadTable;
+        public IEnumerable<object> AssetPreloads(string asset)
+        {
+            AssetMap();
+            int[] range;
+            if (!preloadRanges.TryGetValue(asset, out range)) yield break;
+            for (int i = range[0]; i < range[0] + range[1]; i++) yield return preloadTable[i];
+        }
         public Dictionary<string, object> AssetMap()
         {
             if (assetMap != null) return assetMap;
@@ -812,14 +995,21 @@ namespace RecipeViewerNext.Extraction
                 AssetReader r = new AssetReader(Raw(id));
                 r.String();
                 int preload = AssetReader.Length(r.U32(), "Preload count", 1000000);
-                r.Skip(checked(preload * 12));
+                var table = new List<object>(preload);
+                for (int i = 0; i < preload; i++) table.Add(r.Ptr());
                 Dictionary<string, object> result = new Dictionary<string, object>(StringComparer.Ordinal);
+                var ranges = new Dictionary<string, int[]>(StringComparer.Ordinal);
                 int count = AssetReader.Length(r.U32(), "Asset map count", 1000000);
                 for (int j = 0; j < count; j++)
                 {
-                    string key = r.String().ToLowerInvariant(); r.Skip(8); result[key] = r.Ptr();
+                    string key = r.String().ToLowerInvariant();
+                    int start = r.I32(), size = r.I32();
+                    if (start < 0 || size < 0 || start > preload || size > preload - start)
+                        throw AssetReader.Bad("Invalid asset preload range " + key);
+                    ranges[key] = new[] { start, size };
+                    result[key] = r.Ptr();
                 }
-                assetMap = result;
+                preloadTable = table; preloadRanges = ranges; assetMap = result;
                 return result;
             }
             throw AssetReader.Bad("No AssetBundle object in " + Name);

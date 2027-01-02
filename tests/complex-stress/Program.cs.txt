@@ -1,0 +1,191 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO.Compression;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using System.Runtime.Loader;
+using System.Runtime.CompilerServices;
+using RecipeViewerNext;
+using RecipeViewerNext.Extraction;
+using Json=OC2CustomOrderMod.Config.SimpleJson;
+class StressProgram {
+ static int pass=0, fail=0;
+ static void Check(bool b,string why){Console.WriteLine((b?"PASS ":"FAIL ")+why);if(b)pass++;else fail++;}
+ static Dictionary<string,object> Read(string p)=>Json.ParseObject(File.ReadAllText(p));
+ static void Main(string[] args){
+  string b=args[0],game=Path.Combine(b,"GameFixture"),root=Path.Combine(b,"run-"+Guid.NewGuid().ToString("N"),LocalAssets.FolderName);var sw=Stopwatch.StartNew();
+  var trace=new List<string>();ManagedAssetCache.Prepare(game, root,s=>{trace.Add(s);Console.WriteLine(s);});new LocalAssets(root).Validate();Console.WriteLine("Full extraction "+sw.Elapsed);
+  var local=new LocalAssets(root);var catalog=Catalog.Read(local.Text("rv.catalog.json"));var index=Read(Path.Combine(root,"cards","index.json"));
+  var cards=J.D(index["cards"]);var missing=J.L(index["missing"]);var warnings=J.D(index["warnings"]);
+  Console.WriteLine("ROOT "+root);
+  Console.WriteLine("OFFICIAL "+cards.Keys.Count(x=>!x.StartsWith("21000"))+" synthetic "+cards.Keys.Count(x=>x.StartsWith("21000"))+" missing "+Json.Serialize(missing,false));
+  var stress=catalog.Recipes.Values.Where(x=>x.Uid>=2100001&&x.Uid<=2100050).OrderBy(x=>x.Uid).ToList();
+  Check(stress.Count==27,"all 27 synthetic recipe identities retained");
+  string Key(int uid,string name)=>uid+"|"+name;
+  Dictionary<string,object> Card(int uid,string name)=>J.D(J.G(cards,Key(uid,name)));
+  int Count(Dictionary<string,object> c,string field)=>J.L(J.G(c,"tiles")).Sum(t=>J.L(J.G(J.D(t),field)).Count);
+  string Icon(Dictionary<string,object> c)=>J.S(J.G(J.D(J.L(J.G(J.D(J.L(J.G(c,"tiles"))[0]),"main"))[0]),"src"));
+  var deep=Card(2100001,"StressFourteenStages");
+  Console.WriteLine("deep cards: "+Count(deep,"main")+" main, "+Count(deep,"mod")+" modifiers");
+  string[] NamesInTile(Dictionary<string,object> card,int tile,string lane)=>J.L(J.G(J.D(J.L(J.G(card,"tiles"))[tile]),lane)).Select(x=>J.S(J.G(J.D(x),"name"))).ToArray();
+  string Ingredient(int n)=>n==1||n==2?"sharedTextureName":"synthIcon"+n.ToString("D2");
+  // Independent oracle from our authored ordered component tree, not the output.
+  // Each Cooked (even level) adds cook17, Mixed (odd level) adds mix18.
+  // Two inputs reset the trailing step count; only the last cook is modifier.
+  IEnumerable<string> Branch(int level){
+    yield return Ingredient(level+1);
+    if(level==13)yield return Ingredient(15);
+    else foreach(var x in Branch(level+1))yield return x;
+    yield return Ingredient(17+level%2);
+  }
+  string ExpectedPath(int n){
+   byte[] pixel={(byte)((n*37)%255),(byte)((n*73)%255),(byte)((n*19)%255),255};
+   byte[] pixels=Enumerable.Range(0,144).SelectMany(_=>pixel).ToArray();
+   return "/cards/s-"+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(pixels)).ToLowerInvariant().Substring(0,24)+"-12x12.png";
+  }
+  var expectedDeep=Branch(0).Concat(new[]{Ingredient(16),Ingredient(17)}).ToArray();
+  Check(J.L(J.G(deep,"tiles")).Count==2&&NamesInTile(deep,1,"main").SequenceEqual(expectedDeep.Take(expectedDeep.Length-1))&&NamesInTile(deep,1,"mod").SequenceEqual(expectedDeep.Skip(expectedDeep.Length-1)),"14 nested mixed+cooked stages: exact ordered 16 ingredients and 15 operations");
+  var deepFirst=J.L(J.G(J.D(J.L(J.G(deep,"tiles"))[1]),"main"));
+  Check(deepFirst.Count>=2&&J.S(J.G(J.D(deepFirst[0]),"src"))==ExpectedPath(1)&&J.S(J.G(J.D(deepFirst[1]),"src"))==ExpectedPath(2),"two identically named ingredient sprites retain exact distinct source order");
+  var group=Card(2100002,"StressManyGroups");
+  Check(J.L(J.G(group,"tiles")).Count==19,"18 distinctive child groups plus root");
+  Check(Enumerable.Range(1,16).All(j=>NamesInTile(group,j,"main").SequenceEqual(new[]{Ingredient(j)})&&NamesInTile(group,j,"mod").Length==0),"multi-group preserves individual required ingredient order");
+  var expectedGroup=Branch(0).ToArray();
+  Check(NamesInTile(group,17,"main").SequenceEqual(expectedGroup.Take(expectedGroup.Length-1))&&NamesInTile(group,17,"mod").SequenceEqual(expectedGroup.Skip(expectedGroup.Length-1))&&NamesInTile(group,18,"main").SequenceEqual(new[]{Ingredient(16)}),"multi-group 32 ingredients and exactly 14 ordered nested process icons");
+  var wrapped=Card(2100003,"StressIconWrapper");
+  Check(Count(wrapped,"main")==3&&NamesInTile(wrapped,1,"mod").SequenceEqual(new[]{Ingredient(17)}),"wrapper root and component resolved; cooked ignores unrelated mixing icon");
+  foreach(int kind in new[]{0,3,4,5}){
+    int uid=2100013+Array.IndexOf(new[]{0,3,4,5},kind);var k=Card(uid,"StressKind"+kind);
+    int expectedTiles=kind==0?4:2;int expectedMain=kind==4||kind==5?2:4;
+    Check(J.L(J.G(k,"tiles")).Count==expectedTiles&&Count(k,"main")==expectedMain&&Count(k,"mod")==(kind==3?1:0),"exact legacy/Mixed/Ingredient/Item behavior kind="+kind);
+  }
+  var legacy=Card(2100025,"StressLegacyCooked");
+  Check(Count(legacy,"main")==2&&NamesInTile(legacy,1,"mod").SequenceEqual(new[]{Ingredient(17)}),"legacy Null + cookingStepSO upgrades correctly to Cooked");
+  Check(missing.Contains(Key(2100007,"StressMissingRoot"))&&!cards.ContainsKey(Key(2100007,"StressMissingRoot")),"broken root degrades with explicit missing marker");
+  Check(cards.ContainsKey(Key(2100008,"StressExactRecovery")),"exact UID/name duplicate recovery");
+  var sn1=Card(2100009,"StressSameName");var sn2=Card(2100010,"StressSameName");
+  Check(Icon(sn1)!=Icon(sn2),"same name/different UID keeps distinct root images");
+  Check(cards.ContainsKey(Key(2100011,"StressSharedUidA"))&&cards.ContainsKey(Key(2100011,"StressSharedUidB")),"same UID/different name across levels preserved");
+  Check(stress.Count(x=>x.Uid==2100011)==2,"catalogue has both distinct names under same UID across levels");
+  var repeat=Card(2100012,"StressRepeatedIngredient");
+  Check(Count(repeat,"main")==41,"40 identical ingredient occurrences preserved");
+  foreach(var name in new[]{"StressCycle","StressTooDeep","StressIncompleteComponent","StressBudgetExhausted","StressUnknownType"}){
+   var r=stress.Single(x=>x.Raw==name);var key=r.Key;
+   bool explicitPartial=missing.Contains(key)||(cards.ContainsKey(key)&&J.S(J.G(J.D(cards[key]),"kind")).Contains("partial"));
+   Check(explicitPartial,"bad subtree must mark recipe incomplete/missing: "+name);
+   Console.WriteLine("  card="+(cards.ContainsKey(key)?Json.Serialize(cards[key],false):"missing"));
+  }
+
+  string keyOptional=Key(2100017,"StressOptionalIngredient");
+  var optional=Card(2100017,"StressOptionalIngredient");
+  // Optional material must not silently be presented as mandatory.
+  Check(cards.ContainsKey(keyOptional),"optional recipe remains available");
+  if(cards.ContainsKey(keyOptional)){
+    string opts=Json.Serialize(optional,false);
+    Check(NamesInTile(optional,1,"main").SequenceEqual(new[]{Ingredient(1),Ingredient(2)})&&NamesInTile(optional,1,"mod").SequenceEqual(new[]{Ingredient(17)}),"optional materials are not falsely presented as required");
+    Console.WriteLine("Optional descriptor "+opts);
+  }
+  string[] privateNames={"StressPrivateAssetMap","StressPrivateExternalPPtr","StressOtherMapPrivate"};
+  int[] privateUids={2100018,2100019,2100021};
+  for(int i=0;i<privateNames.Length;i++){
+    string k=Key(privateUids[i],privateNames[i]);bool exists=cards.ContainsKey(k);Check(exists,"resolve map-private actual PPtr / asset path: "+k);
+    if(exists){
+      var pc=Card(privateUids[i],privateNames[i]);
+      var actual=J.S(J.G(J.D(J.L(J.G(J.D(J.L(J.G(pc,"tiles"))[0]),"main"))[0]),"name"));
+      Check(actual==(i==2?"private_other_icon":"private_real_icon"),"map scope chooses correct colliding private root image: "+actual);
+      var pix=local.Read("rv."+Path.GetFileName(Icon(pc)));
+      var expected=i==2?new byte[]{20,130,250,255}:new byte[]{220,50,110,255};
+      Check(ExportDocument.Dimension(pix,16)==12&&ExportDocument.Dimension(pix,20)==12&&PixelsEqual(pix,12,12,expected),"private root pixels exact and distinct across colliding map files");
+      Console.WriteLine("Private descriptor "+Json.Serialize(pc,false));
+    }
+  }
+  var dag=Card(2100020,"StressExplosiveSharedDAG");
+  Check(Count(dag,"main")+Count(dag,"mod")==343&&NamesInTile(dag,1,"mod").SequenceEqual(new[]{Ingredient(17),Ingredient(17)}),"shared DAG expands all 256 ingredient + 86 ordered process occurrences");
+  var longCard=Card(2100023,"StressFortyEightStages");
+  var expectedLong=Enumerable.Range(0,48).Reverse().Select(j=>Ingredient(17+j%2)).Concat(new[]{Ingredient(17)});
+  Check(Count(longCard,"main")==2&&NamesInTile(longCard,1,"mod").SequenceEqual(expectedLong),"48 legitimate single-input stages preserve all 49 trailing steps in correct order");
+  var atlas=Card(2100022,"StressAtlasSubAsset");
+  Check(cards.ContainsKey(Key(2100022,"StressAtlasSubAsset")),"named Texture2D with sprite preload range resolves real subasset");
+  if(cards.ContainsKey(Key(2100022,"StressAtlasSubAsset"))){
+   Check(NamesInTile(atlas,0,"main").SequenceEqual(new[]{"atlas_right_blue"}),"select first matching sprite in preload order, skip unrelated texture");
+   byte[] img=local.Read("rv."+Path.GetFileName(Icon(atlas)));
+   int w=ExportDocument.Dimension(img,16),h=ExportDocument.Dimension(img,20);
+   Check(w==10&&h==12&&PixelsEqual(img,w,h,new byte[]{20,70,230,255}),"actual cropped PNG is exactly 10x12 blue subasset, not whole red+blue parent or red alternative");
+  }
+  var mixedVisual=RecipeVisual.Read(deep);var groupVisual=RecipeVisual.Read(group);
+  Check(mixedVisual.MainContainsSteps&&groupVisual.MainContainsSteps&&!RecipeVisual.Read(longCard).MainContainsSteps&&!RecipeVisual.Read(repeat).MainContainsSteps&&CardPlan.Build(mixedVisual,320,false,Density.Compact,60).MainContainsSteps,"preprocessing label metadata is set only when actual operations are in main lane");
+  Console.WriteLine("Warnings: "+Json.Serialize(warnings,false));
+  Check(trace.Any(x=>x.Contains("StressCycle"))&&trace.Any(x=>x.Contains("StressTooDeep"))&&trace.Any(x=>x.Contains("StressIncompleteComponent")),"per-recipe warnings include bad subtree identities");
+  // Render REAL data produced by extraction, not DTO-injected layout data.
+  var json=local.Text("rv.index.json");Func<string,byte[]> get=n=>local.Read("rv."+n);
+  foreach(var r in stress){if(!cards.ContainsKey(r.Key))continue;var visual=RecipeVisual.Read(cards[r.Key]);foreach(var density in new[]{Density.Compact,Density.Comfortable,Density.Large})foreach(var percent in new[]{60,80,100}){
+    var plan=CardPlan.Build(visual,320,false,density,percent);
+    var all=plan.Icons.Count==visual.Dish.Count+visual.Ingredients.Count+visual.Tools.Count;
+    var bounds=plan.Icons.All(x=>x.Image.X>=0&&x.Image.Y>=0&&x.Image.X+x.Image.W<=plan.Bounds.W+0.1&&x.Image.Y+x.Image.H<=plan.Bounds.H+0.1);
+    var icons=plan.Icons.Select(i=>i.Image).ToArray();bool nonOverlap=true;
+    for(int x=0;x<icons.Length;x++)for(int y=x+1;y<icons.Length;y++){var l=icons[x];var rr=icons[y];if(Math.Min(l.Right,rr.Right)-Math.Max(l.X,rr.X)>0.1&&Math.Min(l.Bottom,rr.Bottom)-Math.Max(l.Y,rr.Y)>0.1)nonOverlap=false;}
+    Check(all&&bounds&&nonOverlap,$"render layout {r.Raw} density={density} percent={percent} all={all} bounds={bounds} nonOverlap={nonOverlap}");
+   }}
+  var selected=stress.Where(r=>r.Raw.StartsWith("StressFourteen")||r.Raw.StartsWith("StressMany")||r.Raw.StartsWith("StressRepeated")||r.Raw.StartsWith("StressMissing")||r.Raw.StartsWith("StressIconWrapper")||r.Raw.StartsWith("StressFortyEight")||r.Raw.StartsWith("StressAtlas")).ToList();
+  string png=Path.Combine(b,"complex-extraction.png");PngExport.Build(png,"Synthetic recipe extraction stress",selected,json,get,Enumerable.Repeat(1,selected.Count).ToList());
+  var bytes=File.ReadAllBytes(png);Check(ExportDocument.Dimension(bytes,16)>0&&ExportDocument.Dimension(bytes,20)>0,"real extracted complex recipes PNG export");
+  string html=System.Text.Encoding.UTF8.GetString(ExportDocument.Html("Synthetic recipe extraction stress",selected,Enumerable.Repeat(1,selected.Count).ToList(),json,bytes,new ExportAppearance()));File.WriteAllText(Path.Combine(b,"complex-extraction.html"),html);
+  Check(selected.All(r=>html.Contains(r.Raw)),"HTML export includes each complex recipe and missing recipe");
+  var mixedHtml=PortableExport.Build("mixed",new List<Recipe>{stress.Single(r=>r.Raw=="StressFourteenStages")},null,json,get);
+  var simpleHtml=PortableExport.Build("ordinary",new List<Recipe>{stress.Single(r=>r.Raw=="StressFortyEightStages")},null,json,get);
+  Check(html.Contains("配料与前置工序")&&mixedHtml.Contains("配料与前置工序")&&!simpleHtml.Contains("配料与前置工序")&&simpleHtml.Contains("食材 1"),"both actual HTML renderers label mixed lane accurately and keep ordinary ingredient label");
+  LoadGameForNativeLayout(args[1]);NativeCheck(b,stress,cards,json,get);
+  Console.WriteLine("TOTAL "+pass+" pass "+fail+" fail");
+  if(fail!=0)Environment.ExitCode=1;
+ }
+
+ static bool PixelsEqual(byte[] png,int w,int h,byte[] rgba){
+  using var compressed=new MemoryStream();
+  for(int p=8;p+12<=png.Length;){
+   int n=System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(p,4));
+   if(n<0||p+n+12>png.Length)return false;
+   if(System.Text.Encoding.ASCII.GetString(png,p+4,4)=="IDAT")compressed.Write(png,p+8,n);
+   p+=n+12;
+  }
+  compressed.Position=0;using var z=new ZLibStream(compressed,CompressionMode.Decompress);using var raw=new MemoryStream();z.CopyTo(raw);
+  var rows=raw.ToArray();int stride=w*4+1;if(rows.Length!=stride*h)return false;
+  for(int y=0;y<h;y++){if(rows[y*stride]!=0)return false;for(int x=0;x<w;x++)for(int c=0;c<4;c++)if(rows[y*stride+1+x*4+c]!=rgba[c])return false;}
+  return true;
+ }
+ static void LoadGameForNativeLayout(string game){
+  string managed=Path.Combine(game,"Overcooked2_Data","Managed");
+  AssemblyLoadContext.Default.Resolving+=(context,name)=>{
+   var path=Path.Combine(managed,name.Name+".dll");
+   if(name.Name=="Assembly-CSharp"){
+    using var resolver=new DefaultAssemblyResolver();resolver.AddSearchDirectory(managed);
+    using var module=ModuleDefinition.ReadModule(path,new ReaderParameters{AssemblyResolver=resolver});
+    var init=module.GetType("RecipeWidgetUIController").Methods.Single(m=>m.Name==".cctor").Body;
+    if(init.Instructions.Count!=4||!(init.Instructions[1].Operand is MethodReference mr)||mr.FullName!="System.Int32 UnityEngine.Animator::StringToHash(System.String)")throw new Exception("Unexpected widget initializer");
+    init.Instructions.Clear();init.Instructions.Add(Instruction.Create(OpCodes.Ret));using var stream=new MemoryStream();module.Write(stream);stream.Position=0;return context.LoadFromStream(stream);
+   }return File.Exists(path)?context.LoadFromAssemblyPath(path):null;
+  };
+ }
+ [MethodImpl(MethodImplOptions.NoInlining)]
+ static void NativeCheck(string b,List<Recipe> stress,Dictionary<string,object> cards,string json,Func<string,byte[]> get){
+  var controller=(RecipeWidgetUIController)RuntimeHelpers.GetUninitializedObject(typeof(RecipeWidgetUIController));
+  var layout=new NativeTicketLayout(controller,json,null);var tickets=new List<NativeTicketLayout.Ticket>();
+  foreach(var name in new[]{"StressFourteenStages","StressManyGroups","StressIconWrapper","StressRepeatedIngredient","StressExplosiveSharedDAG","StressMissingRoot","StressFortyEightStages","StressAtlasSubAsset"}){
+   var r=stress.Single(x=>x.Raw==name);bool excessive=name=="StressRepeatedIngredient"||name=="StressExplosiveSharedDAG"||name=="StressMissingRoot"||name=="StressFortyEightStages";
+   try{
+    var t=layout.Plan(r,null);Check(!excessive,"native ticket accepts bounded valid grid, rejects overlarge/missing "+name);
+    var raw=J.D(cards[r.Key]);var count=J.L(J.G(raw,"tiles")).Sum(z=>J.L(J.G(J.D(z),"main")).Count+J.L(J.G(J.D(z),"mod")).Count);
+    Check(t.Bands.Sum(z=>z.Main.Count+z.Mods.Count)==count,"native ticket count preserved "+name);
+    foreach(var density in new[]{Density.Compact,Density.Comfortable,Density.Large})foreach(var percent in new[]{60,80,100}){
+      var plan=OrderCards.Create(t,density,percent,false);var bound=plan.Icons.All(x=>x.Image.X>=0&&x.Image.Y>=0&&x.Image.Right<=plan.Bounds.W+0.1&&x.Image.Bottom<=plan.Bounds.H+0.1);
+      Check(bound&&plan.Icons.Count==count,"native ticket full icon bounds "+name+" "+density+" "+percent);
+    }tickets.Add(t);
+   }catch(IOException ex){Check(excessive,"native ticket controlled overflow/fallback "+name+" "+ex.Message);}
+  }
+  if(tickets.Count>0){
+    var png=Path.Combine(b,"complex-native-ticket.png");PngExport.BuildTickets(png,layout,tickets,Enumerable.Repeat(1,tickets.Count).ToList(),get);Check(File.Exists(png),"native ticket PNG real extraction export");
+  }
+ }
+}

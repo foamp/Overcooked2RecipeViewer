@@ -42,14 +42,14 @@ namespace RecipeViewerNext {
  public enum IconRole { Dish,Ingredient,Tool }
  public sealed class IconSpec {public string Path="",Name="";public IconRole Role;public int Group; public object Native;}
  public sealed class RecipeVisual {
-  public string Name=""; public List<IconSpec> Dish=new List<IconSpec>(),Ingredients=new List<IconSpec>(),Tools=new List<IconSpec>();
+  public string Name=""; public bool MainContainsSteps;public List<IconSpec> Dish=new List<IconSpec>(),Ingredients=new List<IconSpec>(),Tools=new List<IconSpec>();
   public static RecipeVisual Read(object v){
    var data=J.D(v);var output=new RecipeVisual{Name=J.S(J.G(data,"displayName"))};var tiles=J.L(J.G(data,"tiles"));if(tiles.Count==0)return output;
    var children=new HashSet<int>();foreach(var t in tiles)foreach(var c in J.L(J.G(J.D(t),"children")))children.Add(J.I(c,-1));
    int root=0;for(int i=0;i<tiles.Count;i++)if(!children.Contains(i)){root=i;break;}
    var order=new List<int>();var seen=new HashSet<int>();Walk(tiles,root,seen,order);for(int i=0;i<tiles.Count;i++)Walk(tiles,i,seen,order);
    int group=0;
-   foreach(int i in order){var t=J.D(tiles[i]);bool isRoot=i==root;foreach(var s in J.L(J.G(t,"main"))){var d=J.D(s);var icon=new IconSpec{Path=J.S(J.G(d,"src")),Name=J.S(J.G(d,"name")),Role=isRoot?IconRole.Dish:IconRole.Ingredient,Group=isRoot?-1:group};(isRoot?output.Dish:output.Ingredients).Add(icon);}
+   foreach(int i in order){var t=J.D(tiles[i]);if(J.G(t,"mainContainsSteps") is bool && (bool)J.G(t,"mainContainsSteps"))output.MainContainsSteps=true;bool isRoot=i==root;foreach(var s in J.L(J.G(t,"main"))){var d=J.D(s);var icon=new IconSpec{Path=J.S(J.G(d,"src")),Name=J.S(J.G(d,"name")),Role=isRoot?IconRole.Dish:IconRole.Ingredient,Group=isRoot?-1:group};(isRoot?output.Dish:output.Ingredients).Add(icon);}
     foreach(var s in J.L(J.G(t,"mod"))){var d=J.D(s);output.Tools.Add(new IconSpec{Path=J.S(J.G(d,"src")),Name=J.S(J.G(d,"name")),Role=IconRole.Tool,Group=isRoot?-1:group});}if(!isRoot)group++;
    }
    return output;
@@ -59,7 +59,7 @@ namespace RecipeViewerNext {
  public sealed class IconPlacement {public IconSpec Icon;public Box Slot,Image;}
  public sealed class CardPlan {
   public List<Box> Strips;
-  public bool Reduced;public int TitleSize;public Box Bounds,Name,Score,PriceIcon,PriceNumber,Meta,DishLabel,IngredientsLabel,ToolsLabel;public bool HasIngredients,HasTools,ShowGroups;public Density Density;public List<IconPlacement> Icons=new List<IconPlacement>();
+  public bool Reduced;public int TitleSize;public Box Bounds,Name,Score,PriceIcon,PriceNumber,Meta,DishLabel,IngredientsLabel,ToolsLabel;public bool HasIngredients,HasTools,ShowGroups,MainContainsSteps;public Density Density;public List<IconPlacement> Icons=new List<IconPlacement>();
   public static CardPlan Build(RecipeVisual art,float width,bool history,Density density=Density.Comfortable,int percent=100){
    if(percent<100)return ReducedCard(art,width,history,density,Design.CardPercent(percent));
    var d=DensitySpec.Get(density);
@@ -80,7 +80,7 @@ namespace RecipeViewerNext {
    p.DishLabel=new Box(dx,dy+dish+3,dish,23);
    int dcount=art.Dish.Count;int dc=Math.Max(1,Math.Min(2,dcount)),dr=Math.Max(1,(dcount+dc-1)/dc);float ds=Math.Min(dish/dc,dish/dr);
    for(int i=0;i<dcount;i++){float x=dx+(dish-dc*ds)/2+(i%dc)*ds,y=dy+(dish-dr*ds)/2+(i/dc)*ds;var box=new Box(x,y,ds,ds);p.Icons.Add(new IconPlacement{Icon=art.Dish[i],Slot=box,Image=new Box(x+5,y+5,ds-10,ds-10)});}
-   p.HasIngredients=art.Ingredients.Count>0;p.HasTools=art.Tools.Count>0;var groups=new HashSet<int>();foreach(var t in art.Ingredients)groups.Add(t.Group);foreach(var t in art.Tools)groups.Add(t.Group);p.ShowGroups=groups.Count>1;
+   p.MainContainsSteps=art.MainContainsSteps;p.HasIngredients=art.Ingredients.Count>0;p.HasTools=art.Tools.Count>0;var groups=new HashSet<int>();foreach(var t in art.Ingredients)groups.Add(t.Group);foreach(var t in art.Tools)groups.Add(t.Group);p.ShowGroups=groups.Count>1;
    float y0=header+(recent?4:6);p.IngredientsLabel=new Box(ix,y0,available,22);float iy=y0+(recent?22:24);
    Add(p,art.Ingredients,ix,iy,cols,d);
    int ingRows=(art.Ingredients.Count+cols-1)/cols;
@@ -96,7 +96,7 @@ namespace RecipeViewerNext {
    int font=Math.Max(12,(int)Math.Round(d.Text*k));
    float head=font+16,top=history?30:3;
    var p=new CardPlan{
-    Reduced=true,Density=density,TitleSize=font,HasIngredients=art.Ingredients.Count>0,HasTools=art.Tools.Count>0,
+    Reduced=true,Density=density,TitleSize=font,MainContainsSteps=art.MainContainsSteps,HasIngredients=art.Ingredients.Count>0,HasTools=art.Tools.Count>0,
     Name=new Box(7,top,width-60,head),Score=new Box(width-51,top,46,head),
     PriceIcon=new Box(width-50,top+(head-16)/2,16,16),PriceNumber=new Box(width-34,top,29,head),
     Meta=history?new Box(7,4,width-14,24):new Box()

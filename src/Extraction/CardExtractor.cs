@@ -49,45 +49,126 @@ namespace RecipeViewerNext.Extraction {
    var rows=new List<object>();foreach(var t in X.L(v,"m_orderGuiDescription")){var q=X.D(t);var d=X.D(X.G(q,"m_tileDefinition"));rows.Add(X.O("main",X.L(d,"m_mainPictures").Where(X.Has).Select(x=>(object)Icon(f,x)).ToList(),"mod",X.L(d,"m_modifierPictures").Where(X.Has).Select(x=>(object)Icon(f,x)).ToList(),"children",X.L(q,"m_children")));}
    X.Require(rows.Count>0&&X.L(X.D(rows[0]),"main").Count>0,"Missing native root art");return rows;
   }
-  AssetRef Wrapper(AssetRef r){var v=X.Obj(r);if(X.Has(v,"asset"))return db.Resolve(r.File,X.G(v,"asset"));
-   AssetFile b;string bundle=X.S(v,"bundleName"),path=X.S(v,"assetPath").ToLowerInvariant();if(path.Length>0&&db.ByBundle.TryGetValue(bundle,out b))return db.Resolve(b,b.AssetMap()[path]);
-   throw new IOException("Unresolved asset wrapper "+X.S(v,"#427"));
+  AssetRef Wrapper(AssetRef r,bool sprite=false){
+   var v=X.Obj(r);string bundle=X.S(v,"bundleName"),path=X.S(v,"assetPath");
+   if(X.Has(v,"asset"))try{
+    var direct=db.Resolve(r.File,X.G(v,"asset"));
+    if(X.Valid(direct)&&(!sprite||direct.File.ClassId(direct.Id)==213||(direct.File.ClassId(direct.Id)==28&&(bundle.Length==0||path.Length==0))))return direct;
+   }catch(IOException){if(bundle.Length==0||path.Length==0)throw;}
+   return db.ResolveNamedAsset(r.File,bundle,path,sprite);
   }
   AssetRef PrefabIngredient(AssetRef r){
    var visited=new HashSet<string>();
    while(X.Valid(r)&&visited.Add(AssetKey(r))){
+    X.Require(visited.Count<=4096,"Ingredient prefab complexity limit");
     var v=X.Obj(r);AssetRef next=null,ingredient=null;
     foreach(var cmp in X.L(v,"m_Component")){var q=db.Resolve(r.File,X.G(X.D(cmp),"component"));if(!X.Valid(q)||q.File.ClassId(q.Id)!=114)continue;var data=X.Obj(q);if(X.Has(data,"m_nextPrefab"))next=db.Resolve(q.File,data["m_nextPrefab"]);foreach(string k in new[]{"m_ingredientOrderNode","m_itemDefinition"})if(X.Has(data,k))ingredient=db.Resolve(q.File,data[k]);}
     if(X.Valid(next)){r=next;continue;}if(X.Valid(ingredient))return ingredient;throw new IOException("Ingredient without native definition "+X.S(v,"#427"));
    }throw new IOException("Cyclic ingredient prefab");
   }
   Dictionary<string,object> CustomIcon(AssetFile f,Dictionary<string,object> v,string field="icon"){
-   if(X.Has(v,field))return Icon(f,v[field]);if(X.Has(v,field+"SO"))return Sprite(Wrapper(db.Resolve(f,v[field+"SO"])));return null;
+   if(X.Has(v,field))try{return Icon(f,v[field]);}catch(IOException){if(!X.Has(v,field+"SO"))throw;}
+   if(X.Has(v,field+"SO"))return Sprite(Wrapper(db.Resolve(f,v[field+"SO"]),true));return null;
   }
-  sealed class Components {public readonly List<object> Main=new List<object>(),Mods=new List<object>();public void Add(Components c){Main.AddRange(c.Main);Mods.AddRange(c.Mods);}}
-  Components ComponentArt(AssetRef r,int depth=0){
-   X.Require(depth<=15,"Recipe component recursion limit");var v=X.Obj(r);int cl=r.File.ClassId(r.Id);var result=new Components();
-   if(X.S(v,"assetPath").Length>0)return ComponentArt(Wrapper(r),depth+1);
-   if(cl==1)return ComponentArt(PrefabIngredient(r),depth+1);
-   if(X.Has(v,"m_iconSprite")){result.Main.Add(Icon(r.File,v["m_iconSprite"]));return result;}
-   if(X.L(v,"m_orderGuiDescription").Count>0){var tiles=RealTiles(r.File,v);foreach(var t in tiles.Skip(1)){result.Main.AddRange(X.L(X.D(t),"main"));result.Mods.AddRange(X.L(X.D(t),"mod"));}if(result.Main.Count==0)result.Main.AddRange(X.L(X.D(tiles[0]),"main"));return result;}
-   if(v.ContainsKey("compositionSOs")){
-    foreach(var rr in X.L(v,"compositionSOs"))if(X.Has(rr))result.Add(ComponentArt(db.Resolve(r.File,rr),depth+1));
-    foreach(string field in new[]{"cookingStepIcon","mixingIcon"})try{var icon=CustomIcon(r.File,v,field);if(icon!=null)result.Mods.Add(icon);}catch(Exception e){Warn("modifier",e.Message);}
-    if(result.Main.Count==0){var icon=CustomIcon(r.File,v);if(icon!=null)result.Main.Add(icon);}return result;
+  // Preserve the game's ordered sprite sequence and the count of trailing cooking
+  // steps. In multi-input cooking, only the final operation is a modifier; earlier
+  // operations belong to individual inputs and remain in their original positions.
+  sealed class Components {
+   internal readonly List<object> Icons=new List<object>();
+   internal readonly List<bool> Operation=new List<bool>();
+   internal int Steps;
+   internal void Push(object icon,bool step){Icons.Add(icon);Operation.Add(step);}
+   internal void Add(Components child){Icons.AddRange(child.Icons);Operation.AddRange(child.Operation);Steps=child.Steps;}
+   internal Dictionary<string,object> Tile(){
+    X.Require(Icons.Count>0&&Icons.Count==Operation.Count&&Steps>=0&&Steps<Icons.Count,"Empty or invalid component card");
+    var tile=X.O("main",Icons.Take(Icons.Count-Steps).ToList(),"mod",Icons.Skip(Icons.Count-Steps).ToList(),"children",new List<object>());
+    if(Operation.Take(Icons.Count-Steps).Any(x=>x))tile["mainContainsSteps"]=true;
+    return tile;
    }
-   if(X.L(v,"m_composition").Count>0){foreach(var rr in X.L(v,"m_composition"))result.Add(ComponentArt(db.Resolve(r.File,rr),depth+1));return result;}
-   throw new IOException("Unresolved component "+X.S(v,"#427"));
+  }
+  sealed class ParseBudget {
+   internal readonly HashSet<string> Active=new HashSet<string>(StringComparer.Ordinal);
+   internal int Visits;
+   internal string Enter(AssetRef r,int depth){
+    X.Require(depth<=64&&++Visits<=4096,"Recipe component complexity limit");
+    string key=AssetKey(r);X.Require(Active.Add(key),"Cyclic recipe component");return key;
+   }
+   internal void Check(Components c){X.Require(c.Icons.Count<=8192,"Recipe component icon budget exceeded");}
+  }
+  static int CustomType(Dictionary<string,object> v){
+   int cl=X.I(v,"type");
+   // Same compatibility rule as DIYLevel's FixOldCustomRecipeSO.
+   return cl==0?(X.Has(v,"cookingStepSO")?2:1):cl;
+  }
+  Components ComponentArt(AssetRef r,ParseBudget budget,int depth=0){
+   X.Require(X.Valid(r),"Missing recipe component");
+   string key=budget.Enter(r,depth);
+   try{
+    var v=X.Obj(r);int cl=r.File.ClassId(r.Id);var result=new Components();
+    if(v.ContainsKey("assetPath")&&v.ContainsKey("bundleName"))return ComponentArt(Wrapper(r),budget,depth+1);
+    if(cl==1)return ComponentArt(PrefabIngredient(r),budget,depth+1);
+    if(X.Has(v,"m_iconSprite")){result.Push(Icon(r.File,v["m_iconSprite"]),false);return result;}
+    if(X.L(v,"m_orderGuiDescription").Count>0){
+     var tiles=RealTiles(r.File,v);
+     foreach(var t in tiles.Skip(1)){foreach(var icon in X.L(X.D(t),"main"))result.Push(icon,false);foreach(var icon in X.L(X.D(t),"mod"))result.Push(icon,true);budget.Check(result);}
+     if(tiles.Count==2)result.Steps=X.L(X.D(tiles[1]),"mod").Count;
+     X.Require(result.Icons.Count>0,"Native component has no ingredient art");
+     return result;
+    }
+    if(v.ContainsKey("compositionSOs")){
+     int kind=CustomType(v);var refs=X.L(v,"compositionSOs");
+     if(kind==4||kind==5){
+      X.Require(refs.Count>0&&X.Has(refs[0]),"Ingredient or item has no prefab");
+      return ComponentArt(db.Resolve(r.File,refs[0]),budget,depth+1);
+     }
+     X.Require(kind==1||kind==2||kind==3,"Unsupported custom recipe type "+kind);
+     X.Require(refs.Count>0,"Custom recipe composition is empty");
+     foreach(var rr in refs){
+      X.Require(X.Has(rr),"Missing required recipe component");
+      result.Add(ComponentArt(db.Resolve(r.File,rr),budget,depth+1));budget.Check(result);
+     }
+     if(kind==2||kind==3){
+      var icon=CustomIcon(r.File,v,kind==2?"cookingStepIcon":"mixingIcon");
+      X.Require(icon!=null,"Missing custom cooking or mixing icon");
+      result.Push(icon,true);result.Steps=refs.Count>1?1:result.Steps+1;budget.Check(result);
+     }
+     return result;
+    }
+    if(X.L(v,"m_composition").Count>0){
+     // Native pseudo-recipe mixed nodes without a GUI description use the real
+     // base-game mixer/blender artwork, as defined in DIYLevel RecipeHelper.
+     var script=db.Resolve(r.File,X.G(v,"#490"));
+     X.Require(X.Valid(script)&&X.S(X.Obj(script),"m_ClassName")=="MixedCompositeOrderNode","Native component has no verified GUI description");
+     foreach(var rr in X.L(v,"m_composition")){
+      result.Add(ComponentArt(db.Resolve(r.File,rr),budget,depth+1));budget.Check(result);
+     }
+     bool blender=X.Has(v,"m_platingStep")||X.Has(v,"m_platingPrefab");
+     result.Push(Sprite(db.ResolveNamedAsset(r.File,blender?"bundle158":"bundle18","Assets/data/recipedata/cookingstepdata/icons/"+(blender?"Blender.png":"Mixer.png"),true)),true);
+     result.Steps=1;budget.Check(result);return result;
+    }
+    throw new IOException("Unresolved component "+X.S(v,"#427"));
+   }finally{budget.Active.Remove(key);}
   }
   List<object> CustomTiles(AssetRef r,Dictionary<string,object> v){
-   var root=CustomIcon(r.File,v);X.Require(root!=null,"Custom recipe icon missing");var children=new List<object>();var rows=new List<object>{X.O("main",new List<object>{root},"mod",new List<object>(),"children",children)};
-   int cl=X.I(v,"type");var refs=X.L(v,"compositionSOs");var combined=new Components();
-   if(cl==1)foreach(var rr in refs){if(!X.Has(rr))continue;try{var c=ComponentArt(db.Resolve(r.File,rr));if(c.Main.Count>0){children.Add(rows.Count);rows.Add(X.O("main",c.Main,"mod",c.Mods,"children",new List<object>()));}}catch(Exception e){Warn("DIY ingredient",X.S(v,"recipeName")+": "+e.Message);}}
-   else if(cl==0||cl==2||cl==3||cl==4||cl==5){
-    foreach(var rr in refs){if(!X.Has(rr))continue;try{combined.Add(ComponentArt(db.Resolve(r.File,rr)));}catch(Exception e){Warn("DIY ingredient",X.S(v,"recipeName")+": "+e.Message);}}
-    foreach(string field in new[]{"cookingStepIcon","mixingIcon"})try{var icon=CustomIcon(r.File,v,field);if(icon!=null)combined.Mods.Add(icon);}catch(Exception e){Warn("DIY modifier",e.Message);}
-    if(combined.Main.Count>0){children.Add(1);rows.Add(X.O("main",combined.Main,"mod",combined.Mods,"children",new List<object>()));}
-   }return rows;
+   var root=CustomIcon(r.File,v);X.Require(root!=null,"Custom recipe icon missing");
+   var children=new List<object>();var rows=new List<object>{X.O("main",new List<object>{root},"mod",new List<object>(),"children",children)};
+   int cl=CustomType(v);var refs=X.L(v,"compositionSOs");var budget=new ParseBudget();
+   if(cl==1){
+    string key=budget.Enter(r,0);
+    try{
+     int total=0;
+     // optionalSOs are alternatives in the game, not extra required ingredients.
+     foreach(var rr in refs){
+      X.Require(X.Has(rr),"Missing required recipe component");
+      var c=ComponentArt(db.Resolve(r.File,rr),budget,1);
+      total+=c.Icons.Count;X.Require(total<=8192,"Recipe card icon budget exceeded");
+      children.Add(rows.Count);rows.Add(c.Tile());
+     }
+    }finally{budget.Active.Remove(key);}
+   }else if(cl==2||cl==3||cl==4||cl==5){
+    var component=ComponentArt(r,budget);children.Add(1);rows.Add(component.Tile());
+   }else throw new IOException("Unsupported custom recipe type "+cl);
+   return rows;
   }
   Dictionary<string,object> Descriptor(AssetFile f,int uid,string name,string kind,List<object> rows){
    X.Require(rows.Count>0&&X.L(X.D(rows[0]),"main").Count>0,"Empty recipe card");string label;Labels.TryGetValue(name,out label);

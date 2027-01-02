@@ -86,9 +86,17 @@ namespace RecipeViewerNext.Extraction {
     for(int i=0;i<scenes.Count;i++){var e=X.D(scenes[i]);var variants=X.L(e,"SceneVarients");if(X.I(e,"ActuallyAllowed")==0||variants.Count==0)continue;try{var entry=OfficialLevel(a.File,e,dlc,vs);if(entry!=null){entry["sortIndex"]=i;ret.Add(entry);}}catch(Exception ex){skipped.Add(X.S(X.D(variants[0]),"SceneName")+": "+ex.Message);}}
    }return ret;
   }
+  // Early LevelEditor releases and existing community maps use a bare "info"
+  // bundle; newer exports append the level-set name. Both contain real LevelInfoSO.
+  static IEnumerable<string> InfoFiles(string folder){
+   return X.Files(folder,"info*").Where(path=>{string name=Path.GetFileName(path);return name=="info"||name.StartsWith("info_",StringComparison.Ordinal);});
+  }
   List<Dictionary<string,object>> DIY(){
    var ret=new List<Dictionary<string,object>>();if(!Directory.Exists(diy))return ret;db.Mount(X.Files(diy,"common*"));
-   foreach(var folder in X.Dirs(Path.Combine(diy,"levels")))foreach(var path in X.Files(folder,"info_*")){
+   var folders=X.Dirs(Path.Combine(diy,"levels")).ToList();
+   foreach(var folder in folders)db.RegisterMapDirectory(folder);
+   foreach(var folder in folders)foreach(var path in InfoFiles(folder))try{db.ReadBundle(path);}catch(IOException){}catch(UnauthorizedAccessException){}
+   foreach(var folder in folders)foreach(var path in InfoFiles(folder)){
     try{var files=db.ReadBundle(path);DiyInfos.AddRange(files);foreach(var f in files)foreach(var id in f.Typed("levelNameZH")){
      var v=f.Object(id);string scene=X.S(v,"sceneName");if(!X.Leaf(scene)||!File.Exists(Path.Combine(folder,scene)))continue;
      try{
@@ -96,7 +104,7 @@ namespace RecipeViewerNext.Extraction {
       foreach(var rr in X.L(v,"recipes")){
        var q=db.Resolve(f,rr);var u=X.Obj(q);string bn=X.S(u,"bundleName");
        if(u.ContainsKey("recipeName")&&u.ContainsKey("uID")&&u.ContainsKey("score")){int uid=X.I(u,"uID"),score=X.I(u,"score");string name=X.S(u,"recipeName");X.Require(uid!=0&&name.Length>0,"Invalid DIY recipe");Add(ph,0,X.O("uid",uid,"rawName",name,"displayName",name,"baseScore",score));continue;}
-       string asset=X.S(u,"assetPath").ToLowerInvariant();AssetFile res;X.Require(X.Leaf(bn)&&asset.Length>0&&db.ByBundle.TryGetValue(bn,out res),"Unresolved DIY recipe "+bn);res=db.ByBundle[bn];var order=db.Resolve(res,res.AssetMap()[asset]);Add(ph,0,Recipe(order,X.I(u,"score")));
+       string asset=X.S(u,"assetPath");var order=db.ResolveNamedAsset(q.File,bn,asset);Add(ph,0,Recipe(order,X.I(u,"score")));
       }
       if(ph[0].Count>0){string label=X.S(v,"levelNameZH");if(label.Length==0)label=X.S(v,"levelName");ret.Add(Level("diy_"+scene.ToLowerInvariant(),new List<string>{scene},label,"自定义关卡 (DIY)",true,"Normal",ph));}
      }catch(Exception ex){skipped.Add(scene+": "+ex.Message);}

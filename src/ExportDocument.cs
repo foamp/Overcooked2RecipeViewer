@@ -47,7 +47,7 @@ namespace RecipeViewerNext {
     var recipe=recipes[index++];object spec;var visual=data.TryGetValue(recipe.Key,out spec)?RecipeVisual.Read(spec):new RecipeVisual();
     s.Append("<li><strong>").Append(e(recipe.Name)).Append("</strong> <small>第 ").Append(row).Append(" 行 · ").Append(e(RecipeCategories.PriceText(recipe))).Append("</small>");
     if(visual.Dish.Count==0)s.Append("<br><small>图卡暂缺，食材暂无法读取</small>");
-    if(visual.Ingredients.Count>0||visual.Tools.Count>0){s.Append("<br>食材：");Names(s,visual.Ingredients,e);if(visual.Tools.Count>0){s.Append("　加工：");Names(s,visual.Tools,e);}}
+    if(visual.Ingredients.Count>0||visual.Tools.Count>0){s.Append(visual.MainContainsSteps?"<br>配料与前置工序：":"<br>食材：");Names(s,visual.Ingredients,e);if(visual.Tools.Count>0){s.Append("　加工：");Names(s,visual.Tools,e);}}
     s.Append("</li>");
    }}
    return new UTF8Encoding(false).GetBytes(s.Append("</ol></details></html>").ToString());

@@ -29,7 +29,7 @@ class Program {
   Check(true,"all referenced local sprites read from player installation");
   Check(mod.AssemblyReferences.Single(x=>x.Name=="mscorlib").Version.Major==2&&!mod.AssemblyReferences.Any(x=>x.Name=="System.Private.CoreLib"),"net35 runtime contract");
   var plugin=mod.Types.SelectMany(t=>t.CustomAttributes).Single(a=>a.AttributeType.Name=="BepInPlugin");
-  Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview"&&(string)plugin.ConstructorArguments[2].Value=="1.6.2","same plugin GUID and version");
+  Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview"&&(string)plugin.ConstructorArguments[2].Value=="1.6.3","same plugin GUID and version");
   Check(!mod.Types.SelectMany(t=>t.Methods.Concat(t.NestedTypes.SelectMany(n=>n.Methods))).Where(t=>t.HasBody).SelectMany(t=>t.Body.Instructions).Any(i=>i.Operand is MethodReference mr&&mr.DeclaringType.FullName=="System.Threading.Thread"&&mr.Name.Contains("ApartmentState")),"no unsupported managed apartment state");
   Check(File.Exists(Path.Combine(g,"Overcooked2_Data/Managed/Assembly-CSharp.dll")),"local game installation present");
   Console.WriteLine("LOCAL INSTALLATION smoke checks: "+checks+" passed; full regression requires the reference DIY catalogue.");
@@ -43,6 +43,7 @@ class Program {
   int cacheArg=Array.IndexOf(args,"--cache-dir");
   if(cacheArg>=0&&cacheArg+1>=args.Length)throw new ArgumentException("--cache-dir requires a directory");
   string cache=cacheArg<0?null:Path.GetFullPath(args[cacheArg+1]);
+  if(args.Contains("--legacy-layout-proof")){if(cache==null)throw new ArgumentException("--legacy-layout-proof requires --cache-dir");ManagedExtractionTests.LegacyLayoutProof(p,cache);return;}
   if(args.Contains("--extract-managed")){var outdir=cache??Path.Combine(p,"dist","managed-proof 中文 空格","config",LocalAssets.FolderName);RecipeViewerNext.Extraction.ManagedAssetCache.Prepare(g,outdir,Console.WriteLine);new LocalAssets(outdir).Validate();return;}
   if(args.Contains("--smoke")&&cache!=null){Smoke(p,g,cache);return;}
   ManagedExtractionTests.EnsureFixture(p,g);if(args.Contains("--prepare-fixture"))return;
@@ -93,7 +94,7 @@ class Program {
   foreach(var cls in game.Types.Where(x=>x.BaseType!=null&&x.BaseType.Name.Contains("Client")&&x.Methods.Any(m=>m.Name=="AddNewOrder"))){foreach(var mth in cls.Methods.Where(x=>x.Name=="AddNewOrder"&&x.HasBody)){Console.WriteLine("CLIENT OVERRIDE "+mth.FullName+" calls base="+mth.Body.Instructions.Any(i=>i.Operand is MethodReference mr&&mr.Name=="AddNewOrder"&&mr.DeclaringType.Name=="ClientOrderControllerBase"));}}
   var ptype=mod.Types.Single(x=>x.Name=="Patches");Check(ptype.Methods.Where(x=>x.Name.EndsWith("Prefix")||x.Name.EndsWith("Postfix")).All(x=>x.ReturnType.FullName=="System.Void"&&x.Parameters.All(p=>!p.ParameterType.IsByReference)),"all patches observers, no byref or skip");
   var viewer=mod.Types.Single(x=>x.Name=="Viewer");var plugin=viewer.CustomAttributes.Single(x=>x.AttributeType.Name=="BepInPlugin");Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview","same old GUID");
-  Check((string)plugin.ConstructorArguments[2].Value=="1.6.2","version 1.6.2");
+  Check((string)plugin.ConstructorArguments[2].Value=="1.6.3","version 1.6.3");
   var exportEntry=viewer.Methods.Single(x=>x.Name=="OpenExport");var exportGui=viewer.Methods.Single(x=>x.Name=="DrawExportSafe");
   Check(exportEntry.Body.ExceptionHandlers.Any(h=>h.CatchType!=null&&h.CatchType.FullName=="System.Exception")&&exportGui.Body.ExceptionHandlers.Any(h=>h.CatchType!=null&&h.CatchType.FullName=="System.Exception"),"export startup and fullscreen GUI have independent error boundaries");
   Check(viewer.Methods.Single(x=>x.Name=="OnGUI").Body.Instructions.Any(i=>i.Operand is MethodReference mr&&mr.Name=="DrawExportSafe"),"single full-screen entry path routes to local recovery");
