@@ -1,0 +1,12 @@
+# Horde wave catalogue regression
+
+Run on Windows with .NET 8, Python 3 (test fixture authoring only), and the locally installed Overcooked! 2 game:
+
+    pwsh -File tests/horde-stress/run.ps1 -GameDir "E:\game\steam\steamapps\common\Overcooked! 2"
+
+Source-level independent oracle: enumerate 2017.4.8f1 official game scene directory records, directly resolve HordeLevelConfig's m_waves.m_waves[i].m_recipes, and resolve RecipeMoneyData values by exact serialized object identity through m_keys/m_values/m_baseData/default. The test independently compares that oracle against the full production ManagedAssetCache extraction output, verifying every actual wave's recipe identity/order/money/art and Level.All(waveIndex). On the tested game installation there are 40 distinct player-count configurations, 184 source waves, 10 distinct enemy-horde scene assets, and 12 valid catalogue entries (two repeated scenes occur in both DLC09 and DLC10), totalling 54 catalogue phases. Each entry's default Level.All() and explicit Level.All(-1) must equal the deduplicated union of every wave, not just currently available or first-wave dishes.
+
+Independent authored DIY fixture: UnityFS v6/SerializedFile v17 with real LevelInfoSO.levelType=2, config_1p through config_4p, HordeLevelConfigSO.hordeWaveDataSOs, HordeWaveDataSO.recipeListSO, RecipeListSO.recipes and varied custom recipe scores/icons. The four configurations have 3/3/3/4 waves. The fourth wave exists only in 4P. The legacy flat recipe list intentionally omits six valid wave recipes and includes a decoy never present in any wave. The actual production binary parser must retain all seven wave-derived dishes, exclude the decoy, and support both deduplicated all-wave mode and exact individual-wave selections. Both full-pool PNG and HTML exports must preserve every wave-derived recipe. This fixture is authored from byte-level format definitions and synthetic RGBA squares; its scene marker is not a playable game scene. The test uses the independent complex-stress fixture generator to exercise normal maps alongside Horde without bundling game files.
+
+The runner creates its own temporary directory and an official-bundle junction used for read-only extraction. It never writes to the user's game, starts Unity, installs anything, or ships copyrighted assets. Evidence remains in the printed temp directory. This verifies actual static extraction and catalogue selection semantics; it does not execute the in-game Harmony hooks or claim to observe a live multiplayer match.
+

@@ -122,7 +122,7 @@ namespace RecipeViewerNext {
    var area=new Rect(20,Design.HeadEnd,w-40,h-Design.Foot-Design.HeadEnd);
    if(tab==3)DrawAppearancePage(area);else if(tab==2)DrawHistory(area);else DrawCatalog(area,tab==1);
    Fill(new Rect(20,h-36,w-40,1),line);
-   GUI.Label(new Rect(20,h-34,w-40,30),dragging&&resizing?"左右拖动调整本行张数    ·    向右从下方补入，向左将行尾拆到下一行":dragging?"松开落位    ·    Esc 取消拖动    ·    靠近边缘自动滚动":Time.realtimeSinceStartup<noticeUntil?notice:hoveredCard??"Insert / Esc  关闭    ·    仅调整查看器布局    ·    1.5.7",small);
+   GUI.Label(new Rect(20,h-34,w-40,30),dragging&&resizing?"左右拖动调整本行张数    ·    向右从下方补入，向左将行尾拆到下一行":dragging?"松开落位    ·    Esc 取消拖动    ·    靠近边缘自动滚动":Time.realtimeSinceStartup<noticeUntil?notice:hoveredCard??"Insert / Esc  关闭    ·    仅调整查看器布局    ·    1.6.4",small);
   }
   int CardPercent {get{return cardPercent==null?Design.DefaultCardPercent:Design.CardPercent(cardPercent.Value);}}
   void DrawZoom(float x,float y){
@@ -180,11 +180,11 @@ namespace RecipeViewerNext {
     int pcount=0;
     foreach(var ph in selected.Phases)if(ph.Index>=0&&selected.Phases.Count>1)pcount++;
     if(pcount>0){
-     if(GUI.Button(new Rect(main.x+4,main.y+54,80,30),"全部阶段",selectedPhase==-1?quietSelected:quiet)){ChangePhase(-1);return;}
+     if(GUI.Button(new Rect(main.x+4,main.y+54,80,30),selected.IsHorde?"全部波次":"全部阶段",selectedPhase==-1?quietSelected:quiet)){ChangePhase(-1);return;}
      int n=0;
      foreach(var ph in selected.Phases){
       if(ph.Index<0||selected.Phases.Count<=1)continue;
-      if(GUI.Button(Art.R(Design.CatalogPhaseButton(toolbar,n)),"阶段 "+(ph.Index+1),selectedPhase==ph.Index?quietSelected:quiet)){ChangePhase(ph.Index);return;}
+      if(GUI.Button(Art.R(Design.CatalogPhaseButton(toolbar,n)),selected.IsHorde?"第 "+(ph.Index+1)+" 波":"阶段 "+(ph.Index+1),selectedPhase==ph.Index?quietSelected:quiet)){ChangePhase(ph.Index);return;}
       n++;
      }
     }

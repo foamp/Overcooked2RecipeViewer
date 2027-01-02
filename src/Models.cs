@@ -22,13 +22,13 @@ namespace RecipeViewerNext {
  public sealed class Phase { public int Index; public string Name; public List<Recipe> Recipes=new List<Recipe>(); }
  public sealed class Level {
   public string Key, Name, Group, Scene, LegacyKey; public List<string> Scenes=new List<string>(); public List<Phase> Phases=new List<Phase>();
-  public bool Live;
+  public bool Live, IsHorde;
   public List<Recipe> All(int phase=-1){var list=new List<Recipe>(); var keys=new HashSet<string>(StringComparer.Ordinal);foreach(var p in Phases){if(phase>=0&&p.Index!=phase)continue;foreach(var r in p.Recipes)if(keys.Add(r.Key))list.Add(r);}return list;}
  }
  public sealed class Catalog {
   public List<Level> Levels=new List<Level>(); public Dictionary<string,Recipe> Recipes=new Dictionary<string,Recipe>(StringComparer.Ordinal);
   public int Skipped;
-  public static Catalog Read(string json){var c=new Catalog();var root=Json.ParseObject(json); c.Skipped=J.L(J.G(root,"skipped")).Count;foreach(var item in J.L(J.G(root,"catalog"))){var d=J.D(item); var l=new Level{Key=J.S(J.G(d,"levelKey")),Name=J.S(J.G(d,"displayName")),Group=J.S(J.G(d,"groupName")),Scene=J.S(J.G(d,"sceneName"))};foreach(var s in J.L(J.G(d,"scenes")))l.Scenes.Add(J.S(s)); foreach(var ph in J.L(J.G(d,"phases"))){var pd=J.D(ph);var p=new Phase{Index=J.I(J.G(pd,"phaseIndex")),Name=J.S(J.G(pd,"title"))};var seen=new HashSet<string>();foreach(var rr in J.L(J.G(pd,"recipes"))){var r=Recipe.Read(rr);if(seen.Add(r.Key)){p.Recipes.Add(r);c.Recipes[r.Key]=r;}}l.Phases.Add(p);}if(l.Phases.Count>0)c.Levels.Add(l);}return c;}
+  public static Catalog Read(string json){var c=new Catalog();var root=Json.ParseObject(json); c.Skipped=J.L(J.G(root,"skipped")).Count;foreach(var item in J.L(J.G(root,"catalog"))){var d=J.D(item); var l=new Level{Key=J.S(J.G(d,"levelKey")),Name=J.S(J.G(d,"displayName")),Group=J.S(J.G(d,"groupName")),Scene=J.S(J.G(d,"sceneName")),IsHorde=J.S(J.G(d,"roundType"))=="Horde"};foreach(var s in J.L(J.G(d,"scenes")))l.Scenes.Add(J.S(s)); foreach(var ph in J.L(J.G(d,"phases"))){var pd=J.D(ph);var p=new Phase{Index=J.I(J.G(pd,"phaseIndex")),Name=J.S(J.G(pd,"title"))};var seen=new HashSet<string>();foreach(var rr in J.L(J.G(pd,"recipes"))){var r=Recipe.Read(rr);if(seen.Add(r.Key)){p.Recipes.Add(r);c.Recipes[r.Key]=r;}}l.Phases.Add(p);}if(l.Phases.Count>0)c.Levels.Add(l);}return c;}
   public Level UniqueScene(string scene){Level result=null;foreach(var l in Levels){if(l.Scene!=scene&&!l.Scenes.Contains(scene))continue;if(result!=null)return null;result=l;}return result;}
   public string Display(string key){return Recipes.ContainsKey(key)?Recipes[key].Name:key;}
  }

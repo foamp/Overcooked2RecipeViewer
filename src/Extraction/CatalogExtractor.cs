@@ -50,7 +50,7 @@ namespace RecipeViewerNext.Extraction {
   }
   Dictionary<string,object> Recipe(AssetRef r,int score){var v=X.Obj(r);int uid=X.I(v,"m_uID");string name=X.S(v,"#427");X.Require(uid!=0&&name.Length>0&&score>=-10000&&score<=10000,"Invalid recipe metadata");return X.O("uid",uid,"rawName",name,"displayName",name,"baseScore",score);}
   static Dictionary<string,object> Level(string key,List<string> scenes,string name,string group,bool diy,string typ,List<List<Dictionary<string,object>>> ph){
-   var phases=new List<object>();for(int i=0;i<ph.Count;i++)if(ph[i].Count>0)phases.Add(X.O("phaseIndex",i,"title",ph.Count==1?"主阶段":"阶段 "+(i+1),"recipes",ph[i]));
+   var phases=new List<object>();for(int i=0;i<ph.Count;i++)if(ph[i].Count>0)phases.Add(X.O("phaseIndex",i,"title",typ=="Horde"?"第 "+(i+1)+" 波":ph.Count==1?"主阶段":"阶段 "+(i+1),"recipes",ph[i]));
    return X.O("levelKey",key,"sceneName",scenes[0],"scenes",scenes.Cast<object>().ToList(),"displayName",name,"groupName",group,"isDiy",diy,"roundType",typ,"phases",phases);
   }
   static void Add(List<List<Dictionary<string,object>>> ph,int i,Dictionary<string,object> r){while(ph.Count<=i)ph.Add(new List<Dictionary<string,object>>());if(!ph[i].Any(x=>X.I(x,"uid")==X.I(r,"uid")))ph[i].Add(r);}
@@ -65,12 +65,24 @@ namespace RecipeViewerNext.Extraction {
   }
   void AddEntries(int ix,AssetFile f,List<object> entries,List<List<Dictionary<string,object>>> ph){foreach(var e in entries){var v=X.D(e);var dest=db.Resolve(f,X.G(v,"m_order"));if(X.Valid(dest))Add(ph,ix,Recipe(dest,X.I(v,"m_scoreForMeal")));}}
   void AddList(int ix,AssetFile f,object pointer,List<List<Dictionary<string,object>>> ph){if(!X.Has(pointer))return;var dest=db.Resolve(f,pointer);AddEntries(ix,dest.File,X.L(X.Obj(dest),"m_recipes"),ph);}
+  int HordeMoney(AssetRef money,AssetRef order,HashSet<string> seen){
+   if(!X.Valid(money)||!seen.Add(money.File.BundlePath+"|"+money.File.Name+"|"+money.Id))return -1;
+   var v=X.Obj(money);var keys=X.L(v,"m_keys");var values=X.L(v,"m_values");
+   for(int i=0;i<keys.Count&&i<values.Count;i++){var key=db.Resolve(money.File,keys[i]);if(X.Valid(key)&&key.File==order.File&&key.Id==order.Id)return X.I(values[i],-1);}
+   var parent=db.Resolve(money.File,X.G(v,"m_baseData"));return X.Valid(parent)?HordeMoney(parent,order,seen):X.I(v,"m_defaultValue",-1);
+  }
   Dictionary<string,object> OfficialLevel(AssetFile a,Dictionary<string,object> e,int dlc,int vs){
    var ph=new List<List<Dictionary<string,object>>>();var sc=new List<string>();string typ=null;
    foreach(var var0 in X.L(e,"SceneVarients")){
     var v=X.D(var0);var b=db.Resolve(a,X.G(v,"LevelConfig"));if(!X.Valid(b))continue;var cfg=X.Obj(b);string script=X.S(X.Obj(db.Resolve(b.File,X.G(cfg,"#490"))),"m_ClassName");string ru=null;
-    switch(script){case "CampaignLevelConfig":ru="Normal";break;case "ScriptedCampaignLevelConfig":ru="Scripted";break;case "DynamicCampaignLevelConfig":ru="Dynamic";break;case "BossCampaignLevelConfig":ru="Boss";break;}
+    switch(script){case "CampaignLevelConfig":ru="Normal";break;case "ScriptedCampaignLevelConfig":ru="Scripted";break;case "DynamicCampaignLevelConfig":ru="Dynamic";break;case "BossCampaignLevelConfig":ru="Boss";break;case "HordeLevelConfig":ru="Horde";break;}
     if(ru==null)continue;string scene=X.S(v,"SceneName");X.Require(X.Leaf(scene)&&officialScenes.Contains(scene),"Missing local scene "+scene);if(!sc.Contains(scene))sc.Add(scene);if(typ==null)typ=ru;
+    if(ru=="Horde"){
+     var waves=X.L(X.D(X.G(cfg,"m_waves")),"m_waves");var money=db.Resolve(b.File,X.G(cfg,"m_recipeMoney"));
+     for(int i=0;i<waves.Count;i++){var rp=db.Resolve(b.File,X.G(X.D(waves[i]),"m_recipes"));if(!X.Valid(rp))continue;
+      foreach(var item in X.L(X.Obj(rp),"m_recipes")){var entry=X.D(item);var order=db.Resolve(rp.File,X.G(entry,"m_order"));if(X.Valid(order))Add(ph,i,Recipe(order,HordeMoney(money,order,new HashSet<string>())));}
+     }continue;
+    }
     Dictionary<string,object> rd;if(cfg.ContainsKey("m_rounds")){var rounds=X.L(cfg,"m_rounds");X.Require(rounds.Count==1,"Multiple round data unsupported");rd=X.D(rounds[0]);}else rd=X.D(X.G(cfg,"m_data"));
     var ps=X.L(rd,"Phases");if(ps.Count>0){for(int i=0;i<ps.Count;i++)AddList(i,b.File,X.G(X.D(ps[i]),"Recipes"),ph);}else{AddList(0,b.File,X.G(rd,"m_recipes"),ph);AddEntries(0,b.File,X.L(rd,"m_manualOrder"),ph);}
    }
@@ -101,15 +113,27 @@ namespace RecipeViewerNext.Extraction {
      var v=f.Object(id);string scene=X.S(v,"sceneName");if(!X.Leaf(scene)||!File.Exists(Path.Combine(folder,scene)))continue;
      try{
       var ph=new List<List<Dictionary<string,object>>>{new List<Dictionary<string,object>>()};
-      foreach(var rr in X.L(v,"recipes")){
-       var q=db.Resolve(f,rr);var u=X.Obj(q);string bn=X.S(u,"bundleName");
-       if(u.ContainsKey("recipeName")&&u.ContainsKey("uID")&&u.ContainsKey("score")){int uid=X.I(u,"uID"),score=X.I(u,"score");string name=X.S(u,"recipeName");X.Require(uid!=0&&name.Length>0,"Invalid DIY recipe");Add(ph,0,X.O("uid",uid,"rawName",name,"displayName",name,"baseScore",score));continue;}
-       string asset=X.S(u,"assetPath");var order=db.ResolveNamedAsset(q.File,bn,asset);Add(ph,0,Recipe(order,X.I(u,"score")));
+      string type=X.I(v,"levelType")==2?"Horde":"Normal";
+      if(type=="Horde"){for(int n=1;n<=4;n++){
+       var cfg=db.Resolve(f,X.G(v,"config_"+n+"p"));if(!X.Valid(cfg))continue;
+       var horde=db.Resolve(cfg.File,X.G(X.Obj(cfg),"hordeLevelConfig"));if(!X.Valid(horde))continue;
+       var waves=X.L(X.Obj(horde),"hordeWaveDataSOs");
+       for(int i=0;i<waves.Count;i++){var wave=db.Resolve(horde.File,waves[i]);if(!X.Valid(wave))continue;
+        var list=db.Resolve(wave.File,X.G(X.Obj(wave),"recipeListSO"));if(!X.Valid(list))continue;
+        foreach(var rr in X.L(X.Obj(list),"recipes"))Add(ph,i,DiyRecipe(list.File,rr));
+       }
+      }}else foreach(var rr in X.L(v,"recipes")){
+       Add(ph,0,DiyRecipe(f,rr));
       }
-      if(ph[0].Count>0){string label=X.S(v,"levelNameZH");if(label.Length==0)label=X.S(v,"levelName");ret.Add(Level("diy_"+scene.ToLowerInvariant(),new List<string>{scene},label,"自定义关卡 (DIY)",true,"Normal",ph));}
+      if(ph.Any(x=>x.Count>0)){string label=X.S(v,"levelNameZH");if(label.Length==0)label=X.S(v,"levelName");ret.Add(Level("diy_"+scene.ToLowerInvariant(),new List<string>{scene},label,"自定义关卡 (DIY)",true,type,ph));}
      }catch(Exception ex){skipped.Add(scene+": "+ex.Message);}
     }}catch(Exception ex){skipped.Add(Path.GetFileName(folder)+": "+ex.Message);}
    }return ret;
+  }
+  Dictionary<string,object> DiyRecipe(AssetFile file,object pointer){
+   var q=db.Resolve(file,pointer);var u=X.Obj(q);string bn=X.S(u,"bundleName");
+   if(u.ContainsKey("recipeName")&&u.ContainsKey("uID")&&u.ContainsKey("score")){int uid=X.I(u,"uID"),score=X.I(u,"score");string name=X.S(u,"recipeName");X.Require(uid!=0&&name.Length>0,"Invalid DIY recipe");return X.O("uid",uid,"rawName",name,"displayName",name,"baseScore",score);}
+   return Recipe(db.ResolveNamedAsset(q.File,bn,X.S(u,"assetPath")),X.I(u,"score"));
   }
   static int U32(byte[] b,ref int at){X.Require(at>=0&&at+4<=b.Length,"Invalid text asset");int n=BitConverter.ToInt32(b,at);at+=4;return n;}
   static string TextString(byte[] b,ref int at){int n=U32(b,ref at);X.Require(n>=0&&n<=b.Length-at,"Invalid text length");string s=Encoding.UTF8.GetString(b,at,n);at=(at+n+3)&~3;return s;}

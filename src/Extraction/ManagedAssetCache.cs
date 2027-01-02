@@ -14,7 +14,7 @@ namespace RecipeViewerNext.Extraction {
    string stream=Path.Combine(Path.Combine(Path.Combine(root,"Overcooked2_Data"),"StreamingAssets"),"Windows"),diy=Path.Combine(Path.Combine(Path.Combine(root,"BepInEx"),"plugins"),"OC2DIYLevel");
    var all=new List<string>(X.Files(stream,"*"));all.AddRange(X.Files(diy,"common*"));foreach(var dir in X.Dirs(Path.Combine(diy,"levels")))all.AddRange(X.Files(dir,"*"));
    if(all.Count==0)throw new IOException("No local game bundles found.");
-   var b=new StringBuilder("recipe-cache-v4-managed\n");foreach(var p in all.OrderBy(x=>x,StringComparer.OrdinalIgnoreCase)){var fi=new FileInfo(p);b.Append(p.Substring(root.Length).Replace('\\','/').ToLowerInvariant()).Append('|').Append(fi.Length.ToString(CultureInfo.InvariantCulture)).Append('|').Append(fi.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture)).Append('\n');}
+   var b=new StringBuilder("recipe-cache-v5-managed\n");foreach(var p in all.OrderBy(x=>x,StringComparer.OrdinalIgnoreCase)){var fi=new FileInfo(p);b.Append(p.Substring(root.Length).Replace('\\','/').ToLowerInvariant()).Append('|').Append(fi.Length.ToString(CultureInfo.InvariantCulture)).Append('|').Append(fi.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture)).Append('\n');}
    using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(b.ToString()))).Replace("-","");
   }
   public static bool Current(string game,string root){try{string path=Path.Combine(root,Stamp);return File.Exists(path)&&File.ReadAllText(path).Trim()==Fingerprint(game);}catch{return false;}}

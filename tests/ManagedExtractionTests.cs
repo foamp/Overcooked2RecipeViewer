@@ -32,10 +32,14 @@ internal static class ManagedExtractionTests {
   return(w,h,pixels);
  }
  static void Compare(string old,string current){
-  var a=Read(Path.Combine(old,"catalog.json"));var b=Read(Path.Combine(current,"catalog.json"));Check(Equal(a["catalog"],b["catalog"]),"all catalogue fields, scene order, phase and recipe identities match reference");
+  var a=Read(Path.Combine(old,"catalog.json"));var b=Read(Path.Combine(current,"catalog.json"));var previous=J.L(a["catalog"]);var oldKeys=previous.Select(v=>J.S(J.G(J.D(v),"levelKey"))).ToHashSet();
+  var actual=J.L(b["catalog"]);Check(Equal(previous,actual.Where(v=>oldKeys.Contains(J.S(J.G(J.D(v),"levelKey")))).ToList()),"all previous catalogue fields, scene order, phase and recipe identities match reference");
+  var horde=actual.Where(v=>J.S(J.G(J.D(v),"roundType"))=="Horde").ToList();
+  Check(horde.Count==12&&horde.Select(v=>J.S(J.G(J.D(v),"sceneName"))).Distinct().Count()==10&&horde.Sum(v=>J.L(J.G(J.D(v),"phases")).Count)==54,"12 catalogue entries, 10 real distinct Horde scenes and 54 waves");
+  Check(actual.Count==previous.Count+horde.Count,"all newly listed levels are Horde");
   Check(J.L(J.G(a,"skipped")).Count==J.L(J.G(b,"skipped")).Count,"same intentionally skipped local levels");
   var oldDir=Path.Combine(old,"cards");var newDir=Path.Combine(current,"cards");var ai=Read(Path.Combine(oldDir,"index.json"));var bi=Read(Path.Combine(newDir,"index.json"));var ac=J.D(ai["cards"]);var bc=J.D(bi["cards"]);
-  Check(ac.Count==286&&bc.Count==ac.Count&&ac.Keys.All(bc.ContainsKey),"same 286 card identities");
+  Check(ac.Count==286&&bc.Count==290&&ac.Keys.All(bc.ContainsKey),"all previous 286 and four newly required Horde card identities");
   var pairs=new HashSet<string>();
   void Icon(object oldIcon,object newIcon){var l=J.D(oldIcon);var r=J.D(newIcon);foreach(var k in l.Keys.Where(k=>k!="src"))if(!r.ContainsKey(k)||!Equal(l[k],r[k]))throw new Exception("Sprite metadata mismatch "+k+" "+J.S(J.G(l,"name")));pairs.Add(Path.GetFileName(J.S(l["src"]))+"|"+Path.GetFileName(J.S(r["src"])));}
   foreach(var key in ac.Keys){var l=J.D(ac[key]);var r=J.D(bc[key]);foreach(var f in l.Keys.Where(k=>k!="tiles"))if(!r.ContainsKey(f)||!Equal(l[f],r[f]))throw new Exception("Recipe metadata mismatch "+key+" "+f);

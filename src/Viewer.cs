@@ -8,17 +8,19 @@ using BepInEx;
 using BepInEx.Configuration;
 using HarmonyLib;
 using OrderController;
+using GameModes.Horde;
 using Team17.Online;
 using Team17.Online.Multiplayer.Messaging;
 using OC2CustomOrderMod.Discovery;
 namespace RecipeViewerNext {
- [BepInPlugin(Guid, "Overcooked2RecipeViewer", "1.6.3")]
+ [BepInPlugin(Guid, "Overcooked2RecipeViewer", "1.6.4")]
  public sealed partial class Viewer : BaseUnityPlugin {
   public const string Guid="io.github.overcooked2.recipepreview";
   internal static Viewer Instance; private static LocalAssets localAssets; private bool initialized;
   private Harmony harmony; private Catalog catalog; private Art art;
   private HistoryStore store; private Match current; private Level live;
   private ClientKitchenFlowControllerBase flow;
+  private ClientHordeFlowController hordeFlow;
   private RoundData round; private int phase=-1; private float startedAt,nextSave,nextCheck;
   private bool dirty, visible, recordEnabled=true;
   private string capturedScene=""; private LevelConfigBase capturedConfig;
@@ -50,11 +52,12 @@ namespace RecipeViewerNext {
    Patch(typeof(PlayerLobbyFlowroutine),"LoadKitchen",typeof(Patches),"LobbyPrefix",null,4);
    Patch(typeof(LoadingScreenFlow),"LoadScene",typeof(Patches),"LoadingPrefix",null,2);
    Patch(typeof(ClientKitchenFlowControllerBase),"StartSynchronising",typeof(Patches),"StartPrefix","StartPostfix",1);
+   Patch(typeof(ClientHordeFlowController),"StartSynchronising",typeof(Patches),null,"HordeStartPostfix",1);
    Patch(typeof(ClientOrderControllerBase),"AddNewOrder",typeof(Patches),null,"OrderPostfix",1);
    Patch(typeof(DynamicRoundData),"MoveToNextPhase",typeof(Patches),null,"PhasePostfix",1);
    SceneManager.activeSceneChanged+=SceneChanged;
    try{var cfg=GameConfig();if(cfg!=null)CaptureLive(cfg,SceneName());}catch(Exception e){Logger.LogDebug("Initial current level capture: "+e.Message);}
-   Logger.LogInfo("RecipeViewer 1.6.3 loaded, catalog "+catalog.Levels.Count+"; read-only order observer.");
+   Logger.LogInfo("RecipeViewer 1.6.4 loaded, catalog "+catalog.Levels.Count+"; read-only order observer.");
    if(art.MissingCount>0)Logger.LogWarning("RecipeViewer: "+art.MissingCount+" local recipe cards unavailable; all recipe names retained. See Overcooked2RecipeViewer-assets.log in config.");
   }
   private void Patch(Type target,string method,Type owner,string pre,string post,int argc){
@@ -89,14 +92,31 @@ namespace RecipeViewerNext {
   }
   private void CaptureLive(LevelConfigBase cfg,string scene){
    if(cfg==null)return;Nodes.Clear();ClearOrderCache();var known=catalog.UniqueScene(scene);var l=new Level{Key=known!=null?known.Key:"live_"+scene+"_"+cfg.name,Name=known!=null?known.Name:(cfg.name??scene),Group=known!=null?known.Group:"当前关卡",Scene=scene,Live=true,LegacyKey=cfg.GetType().FullName+"|"+cfg.name};
+   var horde=cfg as HordeLevelConfig;
+   if(horde!=null){
+    l.IsHorde=true;round=null;
+    for(int i=0;i<horde.m_waves.Count;i++){var wave=horde.m_waves[i];var p=new Phase{Index=i,Name="第 "+(i+1)+" 波"};
+     if(wave.m_recipes!=null&&wave.m_recipes.m_recipes!=null)foreach(var e in wave.m_recipes.m_recipes){if(e==null||e.m_order==null)continue;int money=-1;try{if(horde.m_recipeMoney!=null)money=horde.m_recipeMoney.Get(e.m_order);}catch{}AddUnique(p,MakeRecipe(e.m_order,money));}
+     if(p.Recipes.Count>0)l.Phases.Add(p);
+    }
+   }else{
    try{var k=cfg as KitchenLevelConfigBase;round=k==null?null:k.GetRoundData();AddRound(l,round);}catch(Exception e){Logger.LogDebug("round scan "+e.Message);}
    try{var p=new Phase{Index=-2,Name="其他可用菜谱"};var all=cfg.GetAllRecipes();if(all!=null)foreach(var n in all){var r=MakeRecipe(n);if(r!=null&&!l.All().Exists(x=>x.Key==r.Key))AddUnique(p,r);}var single=cfg as SinglePlayerLevelConfig;if(single!=null)AddEntries(p,single.RecipeOrder);if(p.Recipes.Count>0)l.Phases.Add(p);}catch(Exception e){Logger.LogDebug("recipe fallback "+e.Message);}
-   if(l.Phases.Count>0){live=l;if(follow!=null&&follow.Value&&visible){tab=0;selected=l;selectedPhase=-1;gridScroll=Vector2.zero;}}
+   }
+   if(l.Phases.Count>0){if(tab==0&&(live==null||live.IsHorde!=l.IsHorde||live.Key!=l.Key))selectedPhase=-1;live=l;if(follow!=null&&follow.Value&&visible){tab=0;selected=l;selectedPhase=-1;gridScroll=Vector2.zero;}}
+  }
+  private void ResetLive(){
+   live=null;round=null;Nodes.Clear();ClearOrderCache();
+   if(tab==0||(selected!=null&&selected.Live)){selected=null;selectedPhase=-1;orderScope="";gridScroll=Vector2.zero;CancelDrag();}
+  }
+  internal void HordeStarted(ClientHordeFlowController f){
+   if(f==null)return;Finish("重新开始 / 开局");hordeFlow=f;ResetLive();
+   var cfg=(f.GetLevelConfig()??GameConfig()??capturedConfig) as HordeLevelConfig;if(cfg!=null)CaptureLive(cfg,SceneName());
   }
   internal void Pending(string scene,LevelConfigBase config){if(!string.IsNullOrEmpty(scene))capturedScene=scene;if(config!=null)capturedConfig=config;}
-  internal void Loading(string scene){Finish("离开 / 切换关卡");live=null;round=null;if(capturedScene!=scene)capturedConfig=null;capturedScene=scene??"";Nodes.Clear();ClearOrderCache();}
+  internal void Loading(string scene){Finish("离开 / 切换关卡");ResetLive();if(capturedScene!=scene)capturedConfig=null;capturedScene=scene??"";}
   internal void Start(ClientKitchenFlowControllerBase f){
-   if(f==null)return;Finish("重新开局 / 结束");flow=f;live=null;round=null;Nodes.Clear();ClearOrderCache();teamMap.Clear();phase=-1;startedAt=Time.realtimeSinceStartup;nextSave=startedAt+2;
+   if(f==null)return;Finish("重新开局 / 结束");flow=f;hordeFlow=null;ResetLive();teamMap.Clear();phase=-1;startedAt=Time.realtimeSinceStartup;nextSave=startedAt+2;
    string scene=SceneName();if(string.IsNullOrEmpty(scene))scene=capturedScene;
    var cfg=GameConfig()??capturedConfig;try{CaptureLive(cfg,scene);}catch{}
    if(round!=null&&!(round is DynamicRoundData))phase=0;
@@ -117,16 +137,16 @@ namespace RecipeViewerNext {
    if(current.Add(r,o.ID.m_id,team,phase,Time.realtimeSinceStartup-startedAt)){dirty=true;if(current.Players<1)current.Players=Players();}
   }
   private void Save(){if(store==null||current==null||!dirty)return;try{store.Save(current);dirty=false;}catch(Exception e){Logger.LogWarning("历史保存失败："+e.Message);}}
-  private void Finish(string why){if(current!=null){current.Ended=HistoryStore.Now();current.Reason=why;dirty=true;Save();current=null;historyLoaded=false;}flow=null;teamMap.Clear();}
-  private void SceneChanged(Scene oldScene,Scene newScene){if(current!=null)Finish("离开 / 切换关卡");live=null;Nodes.Clear();ClearOrderCache();}
+  private void Finish(string why){if(current!=null){current.Ended=HistoryStore.Now();current.Reason=why;dirty=true;Save();current=null;historyLoaded=false;}flow=null;hordeFlow=null;teamMap.Clear();}
+  private void SceneChanged(Scene oldScene,Scene newScene){if(current!=null)Finish("离开 / 切换关卡");hordeFlow=null;ResetLive();}
   private void Update(){
    if(!initialized){PollAssetPreparation();return;}
    PumpExport();
    if(key!=null&&key.Value.IsDown()&&exportOpen){CloseExport();}
-   else if(key!=null&&key.Value.IsDown()){CancelDrag();visible=!visible;if(visible){PrepareUi();if(follow.Value){tab=0;selected=live;selectedPhase=-1;gridScroll=Vector2.zero;}historyLoaded=false;} }
+   else if(key!=null&&key.Value.IsDown()){CancelDrag();visible=!visible;if(visible){PrepareUi();if(follow.Value){tab=0;selected=live;selectedPhase=-1;gridScroll=Vector2.zero;}else if(tab==0&&live!=null&&live.IsHorde){selectedPhase=-1;gridScroll=Vector2.zero;}historyLoaded=false;} }
    if(visible&&Input.GetKeyDown(KeyCode.Escape)){if(exportOpen)CloseExport();else if(grabRow>=0)CancelDrag();else if(ToolbarToolsOpen)CloseToolbarTools();else visible=false;}
    BlockGameInput();
-   if(Time.realtimeSinceStartup>=nextCheck){nextCheck=Time.realtimeSinceStartup+1;if(current!=null&&flow==null)Finish("退出 / 中断");if(flow!=null&&live==null){try{var cfg=GameConfig();if(cfg!=null){CaptureLive(cfg,SceneName());if(current!=null&&live!=null){current.Name=live.Name;current.LevelKey=live.Key;dirty=true;}}}catch{}}if(current!=null&&recordEnabled&&!record.Value){recordEnabled=false;Finish("记录已关闭");}}
+   if(Time.realtimeSinceStartup>=nextCheck){nextCheck=Time.realtimeSinceStartup+1;if(current!=null&&flow==null)Finish("退出 / 中断");if((flow!=null||hordeFlow!=null)&&live==null){try{var cfg=hordeFlow!=null?hordeFlow.GetLevelConfig():GameConfig();if(hordeFlow!=null&&!(cfg is HordeLevelConfig))cfg=null;if(cfg!=null){CaptureLive(cfg,SceneName());if(current!=null&&live!=null){current.Name=live.Name;current.LevelKey=live.Key;dirty=true;}}}catch{}}if(current!=null&&recordEnabled&&!record.Value){recordEnabled=false;Finish("记录已关闭");}}
    if(Time.realtimeSinceStartup>=nextSave){nextSave=Time.realtimeSinceStartup+2;Save();}
   }
   private void OnApplicationQuit(){Finish("游戏退出");}
@@ -138,6 +158,7 @@ namespace RecipeViewerNext {
   internal static void LoadingPrefix(object[] __args){Safe(v=>v.Loading(__args[0] as string));}
   internal static void StartPrefix(ClientKitchenFlowControllerBase __instance){Safe(v=>v.Start(__instance));}
   internal static void StartPostfix(ClientKitchenFlowControllerBase __instance){Safe(v=>v.Started(__instance));}
+  internal static void HordeStartPostfix(ClientHordeFlowController __instance){Safe(v=>v.HordeStarted(__instance));}
   [HarmonyPriority(Priority.Last)]
   internal static void OrderPostfix(ClientOrderControllerBase __instance,Serialisable _data){Safe(v=>v.AddOrder(__instance,_data));}
   internal static void PhasePostfix(DynamicRoundData __instance,RoundInstanceDataBase _data){Safe(v=>v.PhaseChanged(__instance,_data));}

@@ -1,0 +1,88 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Text.Json;
+using System.Diagnostics;
+using RecipeViewerNext;
+using RecipeViewerNext.Extraction;
+using Json=OC2CustomOrderMod.Config.SimpleJson;
+class HordeStress{
+ static int pass,fail;
+ static void Check(bool b,string why){Console.WriteLine((b?"PASS ":"FAIL ")+why);if(b)pass++;else fail++;}
+ // Independent oracle: directly enumerate real game directory records and dereference
+ // all waves and recipe-money entries. Never call the production catalogue builder.
+ static Dictionary<string,object> D(object x)=>x as Dictionary<string,object>??new Dictionary<string,object>();
+ static object G(object x,string k)=>D(x).TryGetValue(k,out var v)?v:null;
+ static List<object> L(object x)=>x as List<object>??new List<object>();
+ static string S(object x)=>x?.ToString()??"";
+ static int Money(AssetDatabase db,AssetRef money,AssetRef recipe){
+  var seen=new HashSet<string>();while(money!=null){
+    if(!seen.Add(money.File.BundlePath+"|"+money.Id))throw new Exception("money cycle");
+    var o=money.File.Object(money.Id);var ks=L(G(o,"m_keys"));var vs=L(G(o,"m_values"));
+    for(int i=0;i<ks.Count;i++){var k=db.Resolve(money.File,ks[i]);if(k!=null&&k.File==recipe.File&&k.Id==recipe.Id)return Convert.ToInt32(vs[i]);}
+    var b=db.Resolve(money.File,G(o,"m_baseData"));if(b==null)return Convert.ToInt32(G(o,"m_defaultValue"));money=b;
+  }throw new Exception("no recipe-money definition");
+ }
+ sealed class Variant{public string Scene,Config;public List<Dictionary<string,int>> Waves=new List<Dictionary<string,int>>();}
+ static List<Variant> Official(string game){
+  var db=new AssetDatabase();var stream=Path.Combine(game,"Overcooked2_Data","StreamingAssets","Windows");
+  db.Mount(Directory.GetFiles(stream,"bundle*").OrderBy(x=>x,StringComparer.OrdinalIgnoreCase));
+  var result=new List<Variant>();var distinct=new HashSet<string>();
+  foreach(var f in db.Files)foreach(var id in f.Typed("SceneVarients")){
+   var directory=f.Object(id);
+   foreach(var e in L(G(directory,"Scenes")))if(S(G(e,"ActuallyAllowed"))!="0")
+   foreach(var variant in L(G(e,"SceneVarients"))){
+    var scene=S(G(variant,"SceneName"));var cfg=db.Resolve(f,G(variant,"LevelConfig"));if(cfg==null)continue;
+    var obj=cfg.File.Object(cfg.Id);var script=db.Resolve(cfg.File,G(obj,"#490"));if(script==null||S(G(script.File.Object(script.Id),"m_ClassName"))!="HordeLevelConfig")continue;
+    if(!File.Exists(Path.Combine(stream,scene)))continue;
+    if(!distinct.Add(scene+"|"+cfg.File.BundlePath+"|"+cfg.Id))continue;
+    var item=new Variant{Scene=scene,Config=S(G(obj,"#427"))};
+    foreach(var wave in L(G(G(obj,"m_waves"),"m_waves"))){
+      var r=db.Resolve(cfg.File,G(wave,"m_recipes"));var list=new Dictionary<string,int>();
+      foreach(var e2 in L(G(r.File.Object(r.Id),"m_recipes"))){
+        var n=db.Resolve(r.File,G(e2,"m_order"));var o=n.File.Object(n.Id);string key=S(G(o,"m_uID"))+"|"+S(G(o,"#427"));
+        list.TryAdd(key,Money(db,db.Resolve(cfg.File,G(obj,"m_recipeMoney")),n));
+      }
+      item.Waves.Add(list);
+    }result.Add(item);
+   }
+  }return result;
+ }
+ static void Main(string[] args){
+  string baseDir=args[0],game=args[1],fixture=Path.Combine(baseDir,"GameFixture"),root=Path.Combine(baseDir,"result",LocalAssets.FolderName);
+  var oracle=Official(game);Check(oracle.Count==40&&oracle.Sum(x=>x.Waves.Count)==184,"40 official player-count variants and 184 source waves");
+  File.WriteAllText(Path.Combine(baseDir,"official-oracle.json"),JsonSerializer.Serialize(oracle,new JsonSerializerOptions{IncludeFields=true,WriteIndented=true}));
+  var sw=Stopwatch.StartNew();ManagedAssetCache.Prepare(fixture,root,Console.WriteLine);Console.WriteLine("Fixture extraction "+sw.Elapsed);
+  var local=new LocalAssets(root);local.Validate();var catalog=Catalog.Read(local.Text("rv.catalog.json"));var json=local.Text("rv.index.json");var cards=J.D(J.G(Json.ParseObject(json),"cards"));
+  var levels=catalog.Levels.Where(x=>x.IsHorde).ToList();Check(levels.Count==13&&levels.Where(l=>l.Scene!="scene_test_horde").Select(l=>l.Scene).Distinct().Count()==10,"12 official catalogue entries (10 distinct scenes) and one independently authored DIY Horde level");
+  var waveCount=0;foreach(var row in oracle.GroupBy(x=>x.Scene))foreach(var level in levels.Where(x=>x.Scene==row.Key)){int count=row.Max(v=>v.Waves.Count);Check(level.Phases.Count==count,"all real wave boundaries "+row.Key);
+    for(int i=0;i<count;i++){
+      var expected=new Dictionary<string,int>();foreach(var v in row)if(i<v.Waves.Count)foreach(var pair in v.Waves[i])expected.TryAdd(pair.Key,pair.Value);
+      var got=level.Phases.SingleOrDefault(x=>x.Index==i);
+      Check(got!=null&&got.Name=="第 "+(i+1)+" 波"&&got.Recipes.Select(r=>r.Key).SequenceEqual(expected.Keys)&&level.All(i).Select(r=>r.Key).SequenceEqual(expected.Keys)&&got.Recipes.All(r=>r.Score==expected[r.Key]&&cards.ContainsKey(r.Key)),"real wave ordered key/money/card identity "+level.Key+" #"+(i+1));waveCount++;
+    }
+    var all=level.All();var expectedUnion=row.SelectMany(x=>x.Waves).SelectMany(x=>x.Keys).ToHashSet();
+    var explicitAll=level.All(-1);Check(all.Count==expectedUnion.Count&&all.Select(r=>r.Key).ToHashSet().SetEquals(expectedUnion)&&all.Select(r=>r.Key).SequenceEqual(explicitAll.Select(r=>r.Key)),"full default wave union deduplicated "+level.Key);
+  }
+  Check(waveCount==54,"54 exact merged catalogue waves across 12 entries, including duplicate scene reuse");
+  var horde=levels.Single(x=>x.Scene=="scene_test_horde");
+  // Independent oracle from the authoring plan, where variants are [3,3,3,4] waves.
+  // Within each wave first-seen official/DIY player-count order is preserved.
+  int[][] wanted={new[]{1,2},new[]{3,5,4},new[]{4,6,5},new[]{7}};
+  Check(horde.Phases.Count==4,"synthetic 4P-only fourth wave retained");
+  for(int i=0;i<wanted.Length;i++){
+    var got=horde.Phases.Single(x=>x.Index==i);
+    Check(got.Name=="第 "+(i+1)+" 波"&&got.Recipes.Select(r=>r.Uid).SequenceEqual(wanted[i].Select(x=>2200100+x))&&horde.All(i).Select(r=>r.Uid).SequenceEqual(wanted[i].Select(x=>2200100+x))&&got.Recipes.All(r=>r.Score==60+10*(r.Uid-2200100)&&cards.ContainsKey(r.Key)),"synthetic wave #"+(i+1)+" exact player-count union/score/icons");
+  }
+  Check(horde.All().Select(r=>r.Uid).SequenceEqual(wanted.SelectMany(x=>x).Distinct().Select(x=>2200100+x))&&horde.All().Count==7&&horde.All(-1).Select(r=>r.Uid).SequenceEqual(horde.All().Select(r=>r.Uid)),"full DIY wave union independent of a deliberately inaccurate flat list");
+  Check(!catalog.Recipes.ContainsKey("2200108|HordeSynthetic8")&&!cards.ContainsKey("2200108|HordeSynthetic8"),"irrelevant flat-only decoy excluded");
+  var hordeRecipes=horde.All();var rows=Enumerable.Repeat(1,hordeRecipes.Count).ToList();Func<string,byte[]> get=n=>local.Read("rv."+n);
+  string png=Path.Combine(baseDir,"synthetic-horde.png");PngExport.Build(png,"Synthetic Horde",hordeRecipes,json,get,rows);
+  byte[] bytes=File.ReadAllBytes(png);Check(ExportDocument.Dimension(bytes,16)>0&&ExportDocument.Dimension(bytes,20)>0,"full DIY wave union PNG export");
+  string html=System.Text.Encoding.UTF8.GetString(ExportDocument.Html("Synthetic Horde",hordeRecipes,rows,json,bytes,new ExportAppearance()));File.WriteAllText(Path.Combine(baseDir,"synthetic-horde.html"),html);
+  Check(hordeRecipes.All(r=>html.Contains(r.Raw))&&!html.Contains("HordeSynthetic8"),"full DIY wave union HTML export without decoy");
+  Console.WriteLine("TOTAL "+pass+" pass "+fail+" fail");if(fail!=0)Environment.ExitCode=1;
+ }
+}
+
