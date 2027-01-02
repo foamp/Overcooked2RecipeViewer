@@ -30,7 +30,7 @@ static class TicketTests {
    System.Collections.Generic.List<UnityEngine.Sprite> Read(string key){
     var icons=J.L(J.G(tile,key));
     foreach(var icon in icons)names.Enqueue(J.S(J.G(J.D(icon),"name")));
-    return icons.Select(_=>(UnityEngine.Sprite)null).ToList();
+    return icons.Select(_=>(UnityEngine.Sprite)RuntimeHelpers.GetUninitializedObject(typeof(UnityEngine.Sprite))).ToList();
    }
    return new RecipeWidgetUIController.RecipeTileData{
     m_children=J.L(J.G(tile,"children")).Select(v=>J.I(v)).ToList(),
@@ -38,9 +38,11 @@ static class TicketTests {
    };
   }).ToArray();
   live[0].m_children.Reverse();
-  var loaded=new NativeTicketLayout(controller,json,s=>names.Dequeue());
+  var loaded=new NativeTicketLayout(controller,json,s=>throw new Exception("live Sprite must not be matched by name"));
   var custom=loaded.Plan(catalog.Recipes["9513|BeefBurgerMax"],live);
-  check(custom.Bands[4].Bounds.X==max.Bands[1].Bounds.X&&custom.Bands[4].Mods.Single()==max.Bands.Last().Mods.Single()&&names.Count==0,"live native order moves the pan together with the meat");
+  check(custom.Bands[4].Bounds.X==max.Bands[1].Bounds.X&&object.ReferenceEquals(custom.Bands[4].NativeMods.Single(),live[4].m_tileDefinition.m_modifierPictures.Single())&&custom.Bands[4].Mods.Single()=="","live native order moves the pan together with the meat");
+  var snapshot=loaded.Snapshot(custom,s=>"exact-sprite.png");
+  check(snapshot.Bands[4].Mods.Single()=="exact-sprite.png"&&snapshot.Bands[4].NativeMods.Count==0,"snapshot uses actual Sprite with no cached name lookup and removes Unity references");
   check(live[0].m_children.SequenceEqual(new[]{4,3,2,1})&&!live[0].m_tileDefinition.m_largeIcon,"live order unchanged by PNG layout");
   foreach(var entry in J.L(J.G(raw,"tiles")))foreach(string key in new[]{"main","mod"})
    foreach(var icon in J.L(J.G(J.D(entry),key)))names.Enqueue(J.S(J.G(J.D(icon),"name")));

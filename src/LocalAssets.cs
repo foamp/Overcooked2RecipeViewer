@@ -57,6 +57,9 @@ namespace RecipeViewerNext {
     var card=J.D(entry.Value);var tiles=J.L(J.G(card,"tiles"));
     if(!c.Recipes.ContainsKey(entry.Key)||J.I(J.G(card,"uid"))!=c.Recipes[entry.Key].Uid||J.S(J.G(card,"rawName"))!=c.Recipes[entry.Key].Raw||
        tiles.Count==0||J.L(J.G(J.D(tiles[0]),"main")).Count==0)throw new IOException("Invalid local recipe card: "+entry.Key);
+     foreach(var item in tiles){var tile=J.D(item);var main=J.L(J.G(tile,"main"));var marked=J.G(tile,"mainToolIndices");if(J.G(tile,"mainContainsSteps") is bool&&(bool)J.G(tile,"mainContainsSteps")&&marked==null)throw new IOException("Old ambiguous recipe roles: "+entry.Key);
+      if(marked!=null){var indices=marked as List<object>;var seen=new HashSet<int>();if(indices==null||indices.Count==0)throw new IOException("Invalid main tool indices: "+entry.Key);foreach(var raw in indices){int i=J.I(raw,-1);if(i<0||i>=main.Count||!seen.Add(i))throw new IOException("Invalid main tool index: "+entry.Key);}}
+     }
    }
    var checkedFiles=new Dictionary<string,string>(StringComparer.Ordinal);
    foreach(var card in data.Values)foreach(var tile in J.L(J.G(J.D(card),"tiles")))foreach(var kind in new[]{"main","mod"})foreach(var icon in J.L(J.G(J.D(tile),kind)))ValidateIcon(J.D(icon),checkedFiles);

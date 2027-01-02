@@ -20,7 +20,7 @@ Coverage:
 - Same recipe name/different UID; same UID/different name in different maps; duplicate exact identity with broken and recoverable definition.
 - Missing root, missing component, cyclic composition and 70-level over-deep component.
 - Optional ingredients must not silently become required ingredients.
-- Correct detailed labels for main lanes containing upstream processing operations, including both HTML exporters; ordinary ingredient counts unchanged.
+- Explicit semantic ingredient/operation roles and exact order/group from actual recipe data, including official Horde hamburger meat-only frying. Original native ticket main/mod lanes unchanged, decorated card preserves translated native geometry. Reject malformed operation indices in cache.
 - Compact/Comfortable/Large layouts at 60%, 80%, 100%: all extracted icon counts, bounds and non-overlap.
 - Native grid for valid bounded cards; controlled fallback for missing/overlarge cards; actual PNG and HTML exports.
 - Missing images never remove the catalogue identity or fabricate art.

@@ -115,8 +115,31 @@ class StressProgram {
    int w=ExportDocument.Dimension(img,16),h=ExportDocument.Dimension(img,20);
    Check(w==10&&h==12&&PixelsEqual(img,w,h,new byte[]{20,70,230,255}),"actual cropped PNG is exactly 10x12 blue subasset, not whole red+blue parent or red alternative");
   }
-  var mixedVisual=RecipeVisual.Read(deep);var groupVisual=RecipeVisual.Read(group);
-  Check(mixedVisual.MainContainsSteps&&groupVisual.MainContainsSteps&&!RecipeVisual.Read(longCard).MainContainsSteps&&!RecipeVisual.Read(repeat).MainContainsSteps&&CardPlan.Build(mixedVisual,320,false,Density.Compact,60).MainContainsSteps,"preprocessing label metadata is set only when actual operations are in main lane");
+  var mixedVisual=RecipeVisual.Read(deep);var groupVisual=RecipeVisual.Read(group);var longVisual=RecipeVisual.Read(longCard);
+  var expectedIngredients=Enumerable.Range(1,16).Select(Ingredient).ToArray();
+  var expectedProcesses=Enumerable.Range(0,14).Reverse().Select(j=>Ingredient(17+j%2)).Concat(new[]{Ingredient(17)}).ToArray();
+  Check(mixedVisual.Ingredients.Select(x=>x.Name).SequenceEqual(expectedIngredients)&&mixedVisual.Tools.Select(x=>x.Name).SequenceEqual(expectedProcesses),"detail 14-layer exact 16 ingredients / 15 processes, each role preserves sequence");
+  Check(mixedVisual.Ingredients.All(x=>x.Role==IconRole.Ingredient&&x.Group==0)&&mixedVisual.Tools.All(x=>x.Role==IconRole.Tool&&x.Group==0),"14-layer detail group and roles preserve true source");
+  Check(groupVisual.Ingredients.Select(x=>x.Name).SequenceEqual(expectedIngredients.Concat(expectedIngredients))&&groupVisual.Tools.Select(x=>x.Name).SequenceEqual(expectedProcesses.Take(14)),"detail 18-group exact 32 ingredients / 14 processes, each role preserves sequence");
+  Check(groupVisual.Ingredients.Select(x=>x.Group).SequenceEqual(Enumerable.Range(0,16).Concat(Enumerable.Repeat(16,15)).Concat(new[]{17}))&&groupVisual.Tools.All(x=>x.Group==16&&x.Role==IconRole.Tool),"18 groups survive lane separation, all tools retain parent group");
+  Check(longVisual.Ingredients.Select(x=>x.Name).SequenceEqual(new[]{Ingredient(1)})&&longVisual.Tools.Select(x=>x.Name).SequenceEqual(expectedLong),"detail 48-layer exact 1 ingredient / 49 processes");
+  Check(RecipeVisual.Read(repeat).Ingredients.Count==40&&RecipeVisual.Read(repeat).Tools.Count==1,"ordinary repeated ingredient stays ingredient; no role inference from names");
+  var dt=J.D(J.L(J.G(deep,"tiles"))[1]);var gt=J.D(J.L(J.G(group,"tiles"))[17]);
+  Check(J.L(J.G(dt,"mainToolIndices")).Select(x=>J.I(x,-1)).SequenceEqual(Enumerable.Range(15,14))&&J.L(J.G(gt,"mainToolIndices")).Select(x=>J.I(x,-1)).SequenceEqual(Enumerable.Range(15,13)),"metadata gives exact source main-lane operation indices, no original order mutation");
+  // Actual official enemy-mode burger's source tiles, not fabricated layout metadata.
+  var burger=Card(21644,"BeefBurgerWithGreensNCheese");
+  Check(J.L(J.G(J.D(J.L(J.G(burger,"tiles"))[0]),"children")).Select(x=>J.I(x,-1)).SequenceEqual(new[]{1,2,3,4}),"official Horde burger actual four ordered native tile children");
+  var burgerVisual=RecipeVisual.Read(burger);
+  Check(burgerVisual.Ingredients.Select(x=>x.Name).SequenceEqual(new[]{"Bun_Icon","Lettuce_Icon","Meat_Icon","Cheese_Icon"})&&burgerVisual.Tools.Select(x=>x.Name).SequenceEqual(new[]{"FryingPan"})&&burgerVisual.Ingredients.Select(x=>x.Group).SequenceEqual(new[]{0,1,2,3})&&burgerVisual.Tools.Single().Group==2,"Horde burger only meat group has frying pan; side ingredients have no asserted process");
+  string indexPath=Path.Combine(root,"cards","index.json");string originalIndex=File.ReadAllText(indexPath);
+  object originalIndices=dt["mainToolIndices"];
+  try{
+   foreach(var bad in new[]{new List<object>{-1},new List<object>{30},new List<object>{15,15},new List<object>{"bad"}}){
+    dt["mainToolIndices"]=bad;File.WriteAllText(indexPath,Json.Serialize(index,false));
+    bool rejected=false;try{local.Validate();}catch(IOException){rejected=true;}
+    Check(rejected,"reject invalid operation indices "+Json.Serialize(bad,false));
+   }
+  }finally{dt["mainToolIndices"]=originalIndices;File.WriteAllText(indexPath,originalIndex);}
   Console.WriteLine("Warnings: "+Json.Serialize(warnings,false));
   Check(trace.Any(x=>x.Contains("StressCycle"))&&trace.Any(x=>x.Contains("StressTooDeep"))&&trace.Any(x=>x.Contains("StressIncompleteComponent")),"per-recipe warnings include bad subtree identities");
   // Render REAL data produced by extraction, not DTO-injected layout data.
@@ -136,8 +159,8 @@ class StressProgram {
   Check(selected.All(r=>html.Contains(r.Raw)),"HTML export includes each complex recipe and missing recipe");
   var mixedHtml=PortableExport.Build("mixed",new List<Recipe>{stress.Single(r=>r.Raw=="StressFourteenStages")},null,json,get);
   var simpleHtml=PortableExport.Build("ordinary",new List<Recipe>{stress.Single(r=>r.Raw=="StressFortyEightStages")},null,json,get);
-  Check(html.Contains("配料与前置工序")&&mixedHtml.Contains("配料与前置工序")&&!simpleHtml.Contains("配料与前置工序")&&simpleHtml.Contains("食材 1"),"both actual HTML renderers label mixed lane accurately and keep ordinary ingredient label");
-  LoadGameForNativeLayout(args[1]);NativeCheck(b,stress,cards,json,get);
+  Check(!mixedHtml.Contains("\u914d\u6599\u4e0e\u524d\u7f6e\u5de5\u5e8f")&&!simpleHtml.Contains("\u914d\u6599\u4e0e\u524d\u7f6e\u5de5\u5e8f"),"no old misleading mixed-food label retained");
+  LoadGameForNativeLayout(args[1]);NativeCheck(b,stress.Concat(new[]{catalog.Recipes["21644|BeefBurgerWithGreensNCheese"]}).ToList(),cards,json,get);
   Console.WriteLine("TOTAL "+pass+" pass "+fail+" fail");
   if(fail!=0)Environment.ExitCode=1;
  }
@@ -172,18 +195,49 @@ class StressProgram {
  static void NativeCheck(string b,List<Recipe> stress,Dictionary<string,object> cards,string json,Func<string,byte[]> get){
   var controller=(RecipeWidgetUIController)RuntimeHelpers.GetUninitializedObject(typeof(RecipeWidgetUIController));
   var layout=new NativeTicketLayout(controller,json,null);var tickets=new List<NativeTicketLayout.Ticket>();
-  foreach(var name in new[]{"StressFourteenStages","StressManyGroups","StressIconWrapper","StressRepeatedIngredient","StressExplosiveSharedDAG","StressMissingRoot","StressFortyEightStages","StressAtlasSubAsset"}){
+  foreach(var name in new[]{"StressFourteenStages","StressManyGroups","StressIconWrapper","StressRepeatedIngredient","StressExplosiveSharedDAG","StressMissingRoot","StressFortyEightStages","StressAtlasSubAsset","BeefBurgerWithGreensNCheese"}){
    var r=stress.Single(x=>x.Raw==name);bool excessive=name=="StressRepeatedIngredient"||name=="StressExplosiveSharedDAG"||name=="StressMissingRoot"||name=="StressFortyEightStages";
    try{
     var t=layout.Plan(r,null);Check(!excessive,"native ticket accepts bounded valid grid, rejects overlarge/missing "+name);
     var raw=J.D(cards[r.Key]);var count=J.L(J.G(raw,"tiles")).Sum(z=>J.L(J.G(J.D(z),"main")).Count+J.L(J.G(J.D(z),"mod")).Count);
     Check(t.Bands.Sum(z=>z.Main.Count+z.Mods.Count)==count,"native ticket count preserved "+name);
+    var nativeTiles=J.L(J.G(raw,"tiles"));
+    Check(t.Bands.Select((band,idx)=>band.Main.SequenceEqual(J.L(J.G(J.D(nativeTiles[idx]),"main")).Select(x=>J.S(J.G(J.D(x),"src"))))&&band.Mods.SequenceEqual(J.L(J.G(J.D(nativeTiles[idx]),"mod")).Select(x=>J.S(J.G(J.D(x),"src"))))).All(x=>x),"native ticket exact source main/mod order retained "+name);
     foreach(var density in new[]{Density.Compact,Density.Comfortable,Density.Large})foreach(var percent in new[]{60,80,100}){
       var plan=OrderCards.Create(t,density,percent,false);var bound=plan.Icons.All(x=>x.Image.X>=0&&x.Image.Y>=0&&x.Image.Right<=plan.Bounds.W+0.1&&x.Image.Bottom<=plan.Bounds.H+0.1);
       Check(bound&&plan.Icons.Count==count,"native ticket full icon bounds "+name+" "+density+" "+percent);
+      var decorated=OrderCards.CreateDecorated(t,density,percent,false);
+      float dx=decorated.Strips[0].X-plan.Strips[0].X,dy=decorated.Strips[0].Y-plan.Strips[0].Y;
+      bool Same(Box left,Box right)=>Math.Abs(left.X+dx-right.X)<0.01&&Math.Abs(left.Y+dy-right.Y)<0.01&&Math.Abs(left.W-right.W)<0.01&&Math.Abs(left.H-right.H)<0.01;
+      Check(decorated.Strips.Count==plan.Strips.Count&&decorated.Icons.Count==plan.Icons.Count&&decorated.Strips.Zip(plan.Strips,(a,c)=>Same(c,a)).All(x=>x)&&decorated.Icons.Zip(plan.Icons,(a,c)=>a.Icon.Path==c.Icon.Path&&Same(c.Image,a.Image)).All(x=>x),"decorated native core exact translated geometry "+name+" "+density+" "+percent);
+
     }tickets.Add(t);
    }catch(IOException ex){Check(excessive,"native ticket controlled overflow/fallback "+name+" "+ex.Message);}
   }
+  foreach(var name in new[]{"StressRepeatedIngredient","StressExplosiveSharedDAG","StressFortyEightStages"}){
+   var r=stress.Single(x=>x.Raw==name);var t=layout.Plan(r,null,true);
+   var nativeTiles=J.L(J.G(J.D(cards[r.Key]),"tiles"));
+   var expected=nativeTiles.Sum(z=>J.L(J.G(J.D(z),"main")).Count+J.L(J.G(J.D(z),"mod")).Count);
+   var decorated=OrderCards.CreateDecorated(t,Density.Large,100,false);
+   Check(t.Bands.Sum(z=>z.Main.Count+z.Mods.Count)==expected&&decorated.Icons.Count==expected&&decorated.Icons.All(i=>i.Image.X>=0&&i.Image.Y>=0&&i.Image.Right<=decorated.Bounds.Right+0.1&&i.Image.Bottom<=decorated.Bounds.Bottom+0.1),"wide valid original-order card exact no truncation or clipping "+name);
+  }
+  var sampleRecipes=new List<Recipe>{stress.Single(x=>x.Raw=="BeefBurgerWithGreensNCheese"),stress.Single(x=>x.Raw=="StressFourteenStages")};
+  var sampleTickets=sampleRecipes.Select(x=>layout.Plan(x,null,true)).ToList();
+  var decoratedFile=Path.Combine(b,"native-decorated-real-export.png");var ap=new ExportAppearance{Original=false,Title=true,Density=Density.Compact};
+  PngExport.BuildDecoratedTickets(decoratedFile,layout,sampleTickets,sampleRecipes,new List<int>{1,1},get,ap,"Native decorated QA");
+  var pngBytes=File.ReadAllBytes(decoratedFile);var htmlText=System.Text.Encoding.UTF8.GetString(ExportDocument.Html("Native decorated QA",sampleRecipes,new List<int>{1,1},json,pngBytes,ap));
+  File.WriteAllText(Path.Combine(b,"native-decorated-real-export.html"),htmlText);
+  Check(htmlText.Contains("data:image/png;base64,"+Convert.ToBase64String(pngBytes))&&htmlText.Contains(sampleRecipes[0].Name)&&htmlText.Contains(sampleRecipes[1].Name),"production decorated HTML embeds exact same PNG bytes as image export");
+  string food="\u98df\u6750\uff1a",process="\u52a0\u5de5\uff1a",arrow=" \u2192 ";
+  string Group(int n)=>"<br><small>\u7b2c "+n+" \u7ec4</small>\uff1a";
+  string burgerText=Group(1)+food+"Bun_Icon"+Group(2)+food+"Lettuce_Icon"+Group(3)+food+"Meat_Icon"+arrow+process+"FryingPan"+Group(4)+food+"Cheese_Icon";
+  Check(htmlText.Contains(burgerText),"HTML exact true original hamburger group text, sole pan belongs to meat");
+  string Name(int n)=>n==1||n==2?"sharedTextureName":"synthIcon"+n.ToString("D2");
+  var sequence=Enumerable.Range(1,15).Select(i=>food+Name(i)).Concat(Enumerable.Range(0,14).Reverse().Select(i=>process+Name(17+i%2))).Concat(new[]{food+Name(16),process+Name(17)});
+  Check(htmlText.Contains(Group(1)+string.Join(arrow,sequence)),"HTML complex 14-layer role-labelled group maintains full native source order, no separation/reordering");
+  string liveHtml=System.Text.Encoding.UTF8.GetString(ExportDocument.Html("Live",sampleRecipes,new List<int>{1,1},json,pngBytes,ap,false));
+  Check(!liveHtml.Contains(food+"Bun_Icon")&&!liveHtml.Contains(process+"FryingPan")&&liveHtml.Contains("\u4ee5\u5b9e\u9645\u539f\u7248\u83dc\u5361\u56fe\u4e3a\u51c6"),"live/unverified export suppresses cached grouping text instead of asserting stale art");
+
   if(tickets.Count>0){
     var png=Path.Combine(b,"complex-native-ticket.png");PngExport.BuildTickets(png,layout,tickets,Enumerable.Repeat(1,tickets.Count).ToList(),get);Check(File.Exists(png),"native ticket PNG real extraction export");
   }

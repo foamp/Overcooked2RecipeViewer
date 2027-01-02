@@ -17,22 +17,20 @@ namespace RecipeViewerNext {
   readonly MethodInfo positions=typeof(Widget).GetMethod("BuildTilePositions",Private);
   readonly MethodInfo heights=typeof(Widget).GetMethod("CalculateSizeY",Private);
   readonly Widget widget;
-  readonly Func<Sprite,string> spriteName;
   readonly Dictionary<string,object> cards;
-  readonly Dictionary<string,string> sprites=new Dictionary<string,string>(StringComparer.Ordinal);
   internal readonly string Top,Lower;
 
   internal sealed class Band {
    internal Box Bounds;
    internal bool Head;
    internal readonly List<string> Main=new List<string>(),Mods=new List<string>();
+   internal readonly List<Sprite> NativeMain=new List<Sprite>(),NativeMods=new List<Sprite>();
   }
   internal sealed class Ticket {
    internal int Width,Height;
    internal readonly List<Band> Bands=new List<Band>();
   }
   internal NativeTicketLayout(Widget isolated,string json,Func<Sprite,string> nameOf){
-   spriteName=nameOf;
    widget=isolated;
    var config=typeof(Widget).GetField("m_displayConfig",Private);
    if(config==null||treeField==null||sizes==null||positions==null||heights==null)
@@ -43,26 +41,28 @@ namespace RecipeViewerNext {
    var theme=J.D(J.G(root,"theme"));
    Top=J.S(J.G(J.D(J.G(theme,"top")),"src"));
    Lower=J.S(J.G(J.D(J.G(theme,"lower")),"src"));
-   foreach(var card in cards.Values)foreach(var tile in J.L(J.G(J.D(card),"tiles")))
-    foreach(string key in new[]{"main","mod"})foreach(var pic in J.L(J.G(J.D(tile),key))){
-     var image=J.D(pic);
-     string name=J.S(J.G(image,"name")),path=J.S(J.G(image,"src")),existing;
-     sprites[name]=sprites.TryGetValue(name,out existing)&&existing!=path?"":path;
-    }
   }
 
-  void ReadImages(List<string> output,List<object> cached,List<Sprite> live,bool useLive){
+  void ReadImages(List<string> output,List<Sprite> natives,List<object> cached,List<Sprite> live,bool useLive){
    int count=useLive?(live==null?0:live.Count):cached.Count;
    for(int i=0;i<count;i++){
     var icon=i<cached.Count?J.D(cached[i]):null;
     string path=icon==null?"":J.S(J.G(icon,"src"));
     if(useLive){
-     string name=spriteName(live[i]);
-     if(icon==null||name!=J.S(J.G(icon,"name")))sprites.TryGetValue(name,out path);
-    }
-    if(string.IsNullOrEmpty(path))throw new IOException("缺少对应的订单图标");
+     if(object.ReferenceEquals(live[i],null))throw new IOException("实时订单图标为空");
+     // Live art is the exact Sprite object, not a cached image matched by name.
+     natives.Add(live[i]);path="";
+    } else if(string.IsNullOrEmpty(path))throw new IOException("缺少对应的订单图标");
     output.Add(path);
    }
+  }
+  internal Ticket Snapshot(Ticket source,Func<Sprite,string> capture){
+   var result=new Ticket{Width=source.Width,Height=source.Height};
+   foreach(var old in source.Bands){var b=new Band{Bounds=old.Bounds,Head=old.Head};
+    for(int i=0;i<old.Main.Count;i++)b.Main.Add(old.NativeMain.Count==0?old.Main[i]:capture(old.NativeMain[i]));
+    for(int i=0;i<old.Mods.Count;i++)b.Mods.Add(old.NativeMods.Count==0?old.Mods[i]:capture(old.NativeMods[i]));
+    result.Bands.Add(b);
+   }return result;
   }
   // The original recursive layout assumes a tree. Validate modded orders before calling it.
   static int Root(Tile[] tree){
@@ -80,13 +80,13 @@ namespace RecipeViewerNext {
    if(seen!=tree.Length)throw new IOException("订单分组不完整");
    return root;
   }
-  internal Ticket Plan(Recipe recipe,Tile[] live){
+  internal Ticket Plan(Recipe recipe,Tile[] live,bool allowWide=false){
    var cached=J.L(J.G(J.D(J.G(cards,recipe.Key)),"tiles"));
    bool useLive=live!=null&&live.Length>0;
    int count=useLive?live.Length:cached.Count;
    if(count==0||count>128)throw new IOException("订单数据不可用");
    var tree=useLive?live:new Tile[count];
-   var plan=new Ticket();
+   var plan=new Ticket();int totalIcons=0;
    for(int i=0;i<count;i++){
     var data=J.D(i<cached.Count?cached[i]:null);
     var band=new Band();
@@ -102,9 +102,9 @@ namespace RecipeViewerNext {
     if(tree[i]==null||tree[i].m_children==null||tree[i].m_tileDefinition==null)
      throw new IOException("订单节点无效");
     var tile=tree[i].m_tileDefinition;
-    ReadImages(band.Main,J.L(J.G(data,"main")),tile.m_mainPictures,useLive);
-    ReadImages(band.Mods,J.L(J.G(data,"mod")),tile.m_modifierPictures,useLive);
-    if(band.Main.Count==0||band.Main.Count>32||band.Mods.Count>32)throw new IOException("订单图标数量无效");
+    ReadImages(band.Main,band.NativeMain,J.L(J.G(data,"main")),tile.m_mainPictures,useLive);
+    ReadImages(band.Mods,band.NativeMods,J.L(J.G(data,"mod")),tile.m_modifierPictures,useLive);
+    totalIcons+=band.Main.Count+band.Mods.Count;int iconLimit=allowWide?512:32;if(totalIcons>8192||band.Main.Count==0||band.Main.Count>iconLimit||band.Mods.Count>iconLimit)throw new IOException("订单图标数量无效");
     plan.Bands.Add(band);
    }
 

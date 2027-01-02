@@ -26,7 +26,7 @@ namespace RecipeViewerNext {
   void ChangePhase(int index){CancelDrag();selectedPhase=index;orderScope="";gridScroll=Vector2.zero;}
   void CycleDensity(){densitySetting.Value=((int)CurrentDensity+1)%3;gridScroll=Vector2.zero;}
   List<int> VisibleRows(List<Recipe> pool,float width){
-   if(OrderStyle&&(packCards||!rowMode&&sortMode!=SortMode.Category))return OrderCards.Wrap(OrderPlans(pool,false),width);
+   if(packCards||!rowMode&&sortMode!=SortMode.Category)return OrderCards.Wrap(OrderPlans(pool,false),width);
    if(packCards)return BoardLogic.Wrap(pool.Count,Design.Capacity(width,CurrentDensity,CardPercent));
    if(rowMode)return projectedSizes;
    if(sortMode==SortMode.Category)return RecipeCategories.GroupSizes(pool);

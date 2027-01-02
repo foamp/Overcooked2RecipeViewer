@@ -15,6 +15,8 @@ namespace RecipeViewerNext {
   List<int> exportRows;
   NativeTicketLayout exportNative;
   List<NativeTicketLayout.Ticket> exportTickets;
+  Dictionary<string,byte[]> exportLiveBytes;
+  bool exportIncomplete,exportIsLive;
   Texture2D exportTexture;
   byte[] exportPng;
   List<int> renderedRows;
@@ -39,7 +41,7 @@ namespace RecipeViewerNext {
   void ClearExportTexture(){if(exportTexture!=null)UnityEngine.Object.Destroy(exportTexture);exportTexture=null;}
   void CloseExport(bool force=false){
    if(exportDialog&&!force)return;exportOpen=false;exportGeneration++;exportBusy=exportDialog=exportFault=exportManual=false;overwritePath="";ClearExportTexture();
-   exportPng=null;exportRecipes=null;exportTickets=null;renderedRows=null;exportNative=null;exportStatus="";
+   exportPng=null;exportRecipes=null;exportTickets=null;exportLiveBytes=null;exportIncomplete=false;exportIsLive=false;renderedRows=null;exportNative=null;exportStatus="";
   }
   void OpenExport(Level l,int phase,List<Recipe> recipes,float width){
    try{OpenExportCore(l,phase,recipes,width);}
@@ -49,19 +51,43 @@ namespace RecipeViewerNext {
   void OpenExportCore(Level l,int phase,List<Recipe> recipes,float width){
    if(recipes==null||recipes.Count==0){Say("暂无可导出的菜谱");return;}
    CancelDrag();GUI.FocusControl(null);CloseExport();
-   exportTitle=l.Group+" / "+l.Name+(phase>=0?" · 阶段 "+(phase+1):" · 全部阶段");
-   exportRecipes=new List<Recipe>();foreach(var r in recipes)exportRecipes.Add(new Recipe{Uid=r.Uid,Name=r.Name,Raw=r.Raw,Score=r.Score});
+   exportTitle=l.Group+" / "+l.Name+(l.IsHorde?(phase>=0?" · 第 "+(phase+1)+" 波":" · 全部波次"):(phase>=0?" · 阶段 "+(phase+1):" · 全部阶段"));
+   exportIsLive=l.Live;exportRecipes=new List<Recipe>();foreach(var r in recipes)exportRecipes.Add(new Recipe{Uid=r.Uid,Name=r.Name,Raw=r.Raw,Score=r.Score});
    exportRows=new List<int>(VisibleRows(recipes,width));exportJson=ResourceText("rv.index.json");
    exportStyle=new ExportAppearance{Original=ticketPng.Value,Title=!ticketPng.Value,Density=CurrentDensity};
    exportHtml=false;exportOpen=true;exportZoom=0;exportScroll=Vector2.zero;lastExportPath="";
-   try{
-    exportNative=OrderLayout();if(exportNative!=null){
-     exportTickets=new List<NativeTicketLayout.Ticket>();
-     foreach(var r in exportRecipes){OrderDefinitionNode node;var tree=l.Live&&Nodes.TryGetValue(r.Key,out node)&&node!=null?node.m_orderGuiDescription:null;exportTickets.Add(exportNative.Plan(r,tree));}
-    }
-   }catch(Exception ex){exportTickets=null;Logger.LogWarning("原版导出布局不可用："+ex.Message);}
-   if(exportTickets==null)exportStyle.Original=false;
+   exportNative=OrderLayout();exportTickets=new List<NativeTicketLayout.Ticket>();exportLiveBytes=new Dictionary<string,byte[]>(StringComparer.Ordinal);
+   var spritePaths=new Dictionary<int,string>();int captured=0;
+   foreach(var r in exportRecipes){
+    try{
+     if(exportNative==null)throw new IOException("原版布局不可用");
+     OrderDefinitionNode node;var tree=l.Live&&Nodes.TryGetValue(r.Key,out node)&&node!=null?node.m_orderGuiDescription:null;
+     var ticket=exportNative.Plan(r,tree,true);
+     exportTickets.Add(exportNative.Snapshot(ticket,sprite=>{
+      string path;int id=sprite.GetInstanceID();if(spritePaths.TryGetValue(id,out path))return path;
+      var bytes=CaptureLiveSprite(sprite);captured+=bytes.Length;if(captured>64*1024*1024)throw new IOException("实时图标过多");
+      path="live-"+spritePaths.Count+".png";spritePaths[id]=path;exportLiveBytes[path]=bytes;return path;
+     }));
+    }catch(Exception ex){exportTickets.Add(null);exportIncomplete=true;Logger.LogWarning("原版导出图卡不可用 "+r.Key+": "+ex.Message);}
+   }
+   if(exportIncomplete)exportStyle.Original=false;
    RenderExport();
+  }
+  // Snapshot the exact live sprite on Unity's main thread; background PNG rendering
+  // only sees immutable managed bytes, never Unity objects or names guessed from cache.
+  static byte[] CaptureLiveSprite(Sprite sprite){
+   if(sprite==null||sprite.texture==null)throw new IOException("实时图标无纹理");
+   if(sprite.packed&&sprite.packingRotation!=SpritePackingRotation.None)throw new IOException("暂不支持旋转打包的实时图标");
+   var src=sprite.texture;var rect=sprite.textureRect;
+   int x=Mathf.RoundToInt(rect.x),y=Mathf.RoundToInt(rect.y),w=Mathf.RoundToInt(rect.width),h=Mathf.RoundToInt(rect.height);
+   if(w<=0||h<=0||x<0||y<0||x+w>src.width||y+h>src.height||(long)w*h>16000000L)throw new IOException("实时图标尺寸不可读取");
+   var prior=RenderTexture.active;RenderTexture rt=null;Texture2D outTex=null;
+   try{
+    rt=RenderTexture.GetTemporary(w,h,0,RenderTextureFormat.ARGB32);
+    Graphics.Blit(src,rt,new Vector2((float)w/src.width,(float)h/src.height),new Vector2((float)x/src.width,(float)y/src.height));RenderTexture.active=rt;
+    outTex=new Texture2D(w,h,TextureFormat.RGBA32,false);outTex.ReadPixels(new Rect(0,0,w,h),0,0,false);outTex.Apply(false,false);
+    var bytes=ImageConversion.EncodeToPNG(outTex);if(bytes==null||bytes.Length==0)throw new IOException("实时图标编码失败");return bytes;
+   }finally{RenderTexture.active=prior;if(rt!=null)RenderTexture.ReleaseTemporary(rt);if(outTex!=null)UnityEngine.Object.Destroy(outTex);}
   }
   void RenderExport(){
    try{RenderExportCore();}
@@ -72,14 +98,14 @@ namespace RecipeViewerNext {
    if(exportBusy||!exportOpen)return;
    exportBusy=true;exportStatus="正在生成实际导出图片…";exportPng=null;renderedRows=null;
    var style=exportStyle.Copy();var recipes=exportRecipes;var rows=style.Rows(recipes.Count,exportRows);var json=exportJson;
-   var native=exportNative;var tickets=exportTickets;var caption=exportTitle;var gen=++exportGeneration;int max=Math.Min(4096,SystemInfo.maxTextureSize);
+   var native=exportNative;var tickets=exportTickets;var liveBytes=exportLiveBytes;bool incomplete=exportIncomplete;var caption=exportTitle;var gen=++exportGeneration;int max=Math.Min(4096,SystemInfo.maxTextureSize);
    StartWorker(()=>{
     string path=Path.Combine(Path.GetTempPath(),"oc2-export-"+System.Guid.NewGuid().ToString("N")+".png");
     try{
-     Func<string,byte[]> bytes=n=>ResourceBytes("rv."+n);
+     Func<string,byte[]> bytes=n=>{byte[] b;return liveBytes!=null&&liveBytes.TryGetValue(System.IO.Path.GetFileName(n),out b)?b:ResourceBytes("rv."+n);};
      // Tickets contain only measured bounds and asset names by this point.
-     if(style.Original&&tickets!=null)PngExport.BuildTickets(path,native,tickets,rows,bytes,style,caption);
-     else PngExport.Build(path,caption,recipes,json,bytes,rows,style.Density,false,style);
+     if(style.Original&&!incomplete)PngExport.BuildTickets(path,native,tickets,rows,bytes,style,caption);
+     else PngExport.BuildDecoratedTickets(path,native,tickets,recipes,rows,bytes,style,caption);
      var png=File.ReadAllBytes(path);
      var preview=PngExport.PreviewBytes(png,max);
      int w=ExportDocument.Dimension(png,16),h=ExportDocument.Dimension(png,20);
@@ -91,7 +117,7 @@ namespace RecipeViewerNext {
        tex.wrapMode=TextureWrapMode.Clamp;tex.filterMode=FilterMode.Bilinear;exportTexture=tex;tex=null;
       }finally{if(tex!=null)UnityEngine.Object.Destroy(tex);}
       exportPng=png;exportW=w;exportH=h;renderedRows=rows;renderedAppearance=style;
-      exportBusy=false;exportStatus=exportTickets==null?"原版订单不可用，已使用详细图卡":"预览与保存使用同一份图片";
+      exportBusy=false;exportStatus=incomplete?"部分原版图卡暂无法读取，已明确标注":"预览与保存使用同一张图片";
       exportScroll=Vector2.zero;
      });
     }catch(Exception ex){CompleteExport(()=>{if(!exportOpen||gen!=exportGeneration)return;exportBusy=false;ClearExportTexture();exportStatus="生成失败："+ex.Message;Logger.LogWarning(ex);});}
@@ -115,9 +141,9 @@ namespace RecipeViewerNext {
     bool existed=File.Exists(path);if(existed&&overwritePath!=path){overwritePath=path;exportStatus="文件已存在；确认覆盖请再次点击保存";return;}
     exportBusy=true;exportStatus="正在保存…";
     var png=exportPng;var recipes=exportRecipes;var rows=renderedRows;var appearance=renderedAppearance;
-    string json=exportJson,name=exportTitle;bool html=exportHtml;int gen=exportGeneration;
+    string json=exportJson,name=exportTitle;bool details=!exportIsLive&&!exportIncomplete;bool html=exportHtml;int gen=exportGeneration;
     StartWorker(()=>{
-     ExportDocument.Save(path,html?ExportDocument.Html(name,recipes,rows,json,png,appearance):png,existed);
+     ExportDocument.Save(path,html?ExportDocument.Html(name,recipes,rows,json,png,appearance,details):png,existed);
      CompleteExport(()=>{if(!exportOpen||gen!=exportGeneration)return;exportBusy=false;exportManual=false;overwritePath="";
       lastExportPath=path;exportStatus="保存成功："+Path.GetFileName(path);exportDirectory.Value=Path.GetDirectoryName(path);});
     });
@@ -128,14 +154,14 @@ namespace RecipeViewerNext {
    if(exportManual){SaveManual();return;}
    exportBusy=exportDialog=true;exportStatus="请选择保存位置…";
    var png=exportPng;var recipes=exportRecipes;var rows=renderedRows;var appearance=renderedAppearance;
-   string json=exportJson,name=exportTitle,folder=exportDirectory.Value;
+   string json=exportJson,name=exportTitle,folder=exportDirectory.Value;bool details=!exportIsLive&&!exportIncomplete;
    bool html=exportHtml;IntPtr owner=ExportWindows.Owner();int gen=exportGeneration;
    StartWorker(()=>{
     string path;
     try{path=ExportWindows.ChooseSave(owner,folder,ExportDocument.SafeName(name)+(html?".html":".png"),html);}
     catch(Exception ex){CompleteExport(()=>{if(!exportOpen||gen!=exportGeneration)return;exportBusy=exportDialog=false;EnableManualSave();exportStatus="系统保存窗口不可用，请直接输入路径："+ex.Message;Logger.LogWarning(ex);});return;}
     if(path!=null){
-     byte[] content=html?ExportDocument.Html(name,recipes,rows,json,png,appearance):png;
+     byte[] content=html?ExportDocument.Html(name,recipes,rows,json,png,appearance,details):png;
      ExportDocument.Save(path,content);
     }
     CompleteExport(()=>{
@@ -195,8 +221,8 @@ namespace RecipeViewerNext {
    if(GUI.Button(new Rect(x,y,107,32),"PNG 图片",!exportHtml?active:button)){exportHtml=false;if(exportManual)EnableManualSave();}
    if(GUI.Button(new Rect(x+115,y,109,32),"HTML 网页",exportHtml?active:button)){exportHtml=true;if(exportManual)EnableManualSave();}
    y+=43;GUI.Label(new Rect(x,y,cw,24),"菜单样式",sub);y+=28;
-   GUI.enabled=old&&!exportBusy&&exportTickets!=null;
-   if(GUI.Button(new Rect(x,y,107,32),"原版订单",exportStyle.Original?active:button)&&!exportStyle.Original){exportStyle.Original=true;exportStyle.Title=false;RenderExport();}
+   GUI.enabled=old&&!exportBusy&&exportTickets!=null&&!exportIncomplete;
+   if(GUI.Button(new Rect(x,y,107,32),"原版订单",exportStyle.Original?active:button)&&!exportStyle.Original&&!exportIncomplete){exportStyle.Original=true;exportStyle.Title=false;RenderExport();}
    GUI.enabled=old&&!exportBusy;
    if(GUI.Button(new Rect(x+115,y,109,32),"详细图卡",!exportStyle.Original?active:button)&&exportStyle.Original){exportStyle.Original=false;exportStyle.Title=true;RenderExport();}
    y+=43;GUI.Label(new Rect(x,y,cw,24),"图片背景",sub);y+=28;

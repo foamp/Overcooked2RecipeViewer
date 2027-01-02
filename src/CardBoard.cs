@@ -37,15 +37,7 @@ namespace RecipeViewerNext {
    foreach(var item in recipes)signature.Append('|').Append(item.Key);
    string sk=signature.ToString();
    if(cachedGrid==null||cachedGridKey!=sk){
-    if(OrderStyle)cachedGrid=OrderCards.Arrange(OrderPlans(recipes,orders!=null),rows,r.width);
-    else{
-     var visuals=new List<RecipeVisual>();
-     foreach(var recipe in recipes){
-      OrderDefinitionNode fallback;Nodes.TryGetValue(recipe.Key,out fallback);
-      visuals.Add(art!=null?art.Visual(recipe,fallback):new RecipeVisual{Name=recipe.Name});
-     }
-     cachedGrid=rows==null?GridPlan.Build(visuals,r.width,true,CurrentDensity,CardPercent):GridPlan.BuildRows(visuals,rows,r.width,true,CurrentDensity,CardPercent);
-    }
+    cachedGrid=OrderCards.Arrange(OrderPlans(recipes,orders!=null),rows,r.width);
     rowCaptions.Clear();
     if(rows!=null){
      int start=0,row=0;
@@ -229,7 +221,7 @@ namespace RecipeViewerNext {
     Fill(new Rect(x+4,y+7,b.width,b.height),new Color(0,0,0,.18f));
     Fill(new Rect(x-2,y-2,b.width+4,b.height+4),p.Strips==null?mint:lightAccent);
    }
-   if(p.Strips==null)cardStyle.Draw(b,GUIContent.none,false,false,false,false);
+   if(p.Strips==null||p.Decorated)cardStyle.Draw(b,GUIContent.none,false,false,false,false);
    if(order!=null){
     int seq=selectedMatch.Orders.IndexOf(order)+1;
     var meta=Art.R(p.Meta,x,y);
@@ -240,7 +232,13 @@ namespace RecipeViewerNext {
     GUI.Label(new Rect(meta.x+62,meta.y,meta.width-62,meta.height),FitText(text,small,meta.width-62),small);
    }
    if(p.Strips!=null){
-    if(art!=null)art.DrawOrder(p,x,y);
+    if(p.Decorated){
+      cardTitle.fontSize=p.TitleSize;var label=string.IsNullOrEmpty(recipe.Name)?recipe.Raw:recipe.Name;
+      GUI.Label(Art.R(p.Name,x,y),FitText(label,cardTitle,p.Name.W),cardTitle);
+      if(art!=null&&recipe.Score>=0)art.DrawCoin(Art.R(p.PriceIcon,x,y));
+      GUI.Label(Art.R(p.PriceNumber,x,y),RecipeCategories.PriceText(recipe),cardScore);
+     }
+     if(art!=null)art.DrawOrder(p,x,y);
     if(!dragging&&b.Contains(Event.current.mousePosition)){
      hoveredCard=(string.IsNullOrEmpty(recipe.Name)?recipe.Raw:recipe.Name)
       +(recipe.Score>=0?"    ·    售价 "+recipe.Score:"");
@@ -265,19 +263,20 @@ namespace RecipeViewerNext {
    GUI.Label(Art.R(p.PriceNumber,x,y),RecipeCategories.PriceText(recipe),cardScore);
    Fill(new Rect(x+10,y+p.Name.Bottom+2,b.width-20,1),line);
    if(art!=null)art.Draw(p,x,y,Fill);
-   int ing=0,tools=0,dish=0;
+   int ing=0,tools=0,dish=0,unknown=0;
    foreach(var icon in p.Icons){
-    if(icon.Icon.Role==IconRole.Ingredient)ing++;else if(icon.Icon.Role==IconRole.Tool)tools++;else dish++;
+    if(icon.Icon.Role==IconRole.Ingredient)ing++;else if(icon.Icon.Role==IconRole.Tool)tools++;else if(icon.Icon.Role==IconRole.Unknown)unknown++;else dish++;
    }
    if(p.Reduced){
     if(!dragging&&b.Contains(Event.current.mousePosition))
-     hoveredCard=titleText+"    ·    "+(p.MainContainsSteps?"配料与前置工序 ":"食材 ")+ing+"    ·    加工 "+tools+"    ·    左侧成品，右侧食材和工序";
+     hoveredCard=titleText+"    ·    "+"食材 "+ing+"    ·    加工 "+tools+(unknown>0?"    ·    未分类 "+unknown:"")+"    ·    左侧成品，右侧食材和工序";
     if(dish==0)GUI.Label(Art.R(p.DishLabel,x,y),"缺图",mini);
     return;
    }
    GUI.Label(Art.R(p.DishLabel,x,y),dish>0?"成品":"图卡暂缺",mini);
-   GUI.Label(Art.R(p.IngredientsLabel,x,y),p.HasIngredients?(p.MainContainsSteps?"配料与前置工序":"食材  "+ing):dish==0?"食材暂无法读取":"食材未列",category);
+   GUI.Label(Art.R(p.IngredientsLabel,x,y),p.HasIngredients?"食材  "+ing:dish==0?"食材暂无法读取":p.HasUnknown?"食材未确认":"食材未列",category);
    if(p.HasTools)GUI.Label(Art.R(p.ToolsLabel,x,y),"加工  "+tools,category);
+   if(p.HasUnknown)GUI.Label(Art.R(p.UnknownLabel,x,y),"未分类图标  "+unknown,category);
   }
  }
 }

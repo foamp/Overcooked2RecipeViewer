@@ -109,6 +109,11 @@ internal static class ManagedExtractionTests {
   Check(File.Exists(png)&&ExportDocument.Dimension(File.ReadAllBytes(png),16)>0,"detail PNG includes missing and genuine cards");
   var html=System.Text.Encoding.UTF8.GetString(ExportDocument.Html("Missing card regression",recipes,new List<int>{3},json,File.ReadAllBytes(png),new ExportAppearance()));
   Check(html.Contains("FriedMixedCornCake")&&html.Contains("FriedMixedPotatoCake")&&html.Contains("图卡暂缺")&&html.Contains("data:image/png;base64,"),"shared offline HTML retains names and explicit missing warning");
+  var controller=(RecipeWidgetUIController)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(RecipeWidgetUIController));
+  var native=new NativeTicketLayout(controller,json,null);var good=native.Plan(recipes[2],null,true);
+  string modern=Path.Combine(test,"missing-native-shell.png");var modernStyle=new ExportAppearance{Original=false,Title=true};
+  PngExport.BuildDecoratedTickets(modern,native,new List<NativeTicketLayout.Ticket>{null,null,good},recipes,new List<int>{3},get,modernStyle,"Missing card regression");
+  Check(ExportDocument.Dimension(File.ReadAllBytes(modern),16)>0&&good.Bands.Count>1,"actual modern export preserves intact native recipe despite two missing recipes");
   var portable=PortableExport.Build("Missing card regression",recipes,null,json,get);
   Check(portable.Contains("FriedMixedCornCake")&&portable.Contains("FriedMixedPotatoCake")&&portable.Contains("食材 · 暂无法读取"),"portable HTML retains names and no fabricated ingredient data");
   void Reject(Action<Dictionary<string,object>> mutate,string reason){

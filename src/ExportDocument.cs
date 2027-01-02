@@ -34,7 +34,7 @@ namespace RecipeViewerNext {
    string name=b.ToString().Trim(' ','.');if(name.Length>90)name=name.Substring(0,90);
    return "菜单-"+(name.Length==0?"菜谱":name)+"-"+DateTime.Now.ToString("yyyyMMdd-HHmmss");
   }
-  public static byte[] Html(string title,List<Recipe> recipes,List<int> rows,string json,byte[] png,ExportAppearance style){
+  public static byte[] Html(string title,List<Recipe> recipes,List<int> rows,string json,byte[] png,ExportAppearance style,bool includeCachedDetails=true){
    var e=new Func<string,string>(PortableExport.Escape);
    var data=J.D(J.G(J.D(OC2CustomOrderMod.Config.SimpleJson.ParseObject(json)),"cards"));
    var s=new StringBuilder("<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>");
@@ -46,8 +46,15 @@ namespace RecipeViewerNext {
    foreach(int count in rows){row++;for(int i=0;i<count;i++){
     var recipe=recipes[index++];object spec;var visual=data.TryGetValue(recipe.Key,out spec)?RecipeVisual.Read(spec):new RecipeVisual();
     s.Append("<li><strong>").Append(e(recipe.Name)).Append("</strong> <small>第 ").Append(row).Append(" 行 · ").Append(e(RecipeCategories.PriceText(recipe))).Append("</small>");
-    if(visual.Dish.Count==0)s.Append("<br><small>图卡暂缺，食材暂无法读取</small>");
-    if(visual.Ingredients.Count>0||visual.Tools.Count>0){s.Append(visual.MainContainsSteps?"<br>配料与前置工序：":"<br>食材：");Names(s,visual.Ingredients,e);if(visual.Tools.Count>0){s.Append("　加工：");Names(s,visual.Tools,e);}}
+    if(!includeCachedDetails)s.Append("<br><small>以实际原版菜卡图为准。</small>");
+    else{
+     if(visual.Dish.Count==0)s.Append("<br><small>图卡暂缺，食材暂无法读取</small>");
+     var groups=new SortedDictionary<int,List<IconSpec>>();
+     foreach(var icons in new[]{visual.Ingredients,visual.Tools})foreach(var icon in icons){List<IconSpec> group;if(!groups.TryGetValue(icon.Group,out group))groups[icon.Group]=group=new List<IconSpec>();group.Add(icon);}
+     int no=0;foreach(var g in groups.Values){g.Sort((x,y)=>x.Order.CompareTo(y.Order));s.Append("<br><small>第 ").Append(++no).Append(" 组</small>：");
+      for(int k=0;k<g.Count;k++){if(k>0)s.Append(" → ");s.Append(g[k].Role==IconRole.Tool?"加工：":"食材：").Append(e(g[k].Name));}
+     }
+    }
     s.Append("</li>");
    }}
    return new UTF8Encoding(false).GetBytes(s.Append("</ol></details></html>").ToString());

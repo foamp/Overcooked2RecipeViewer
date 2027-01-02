@@ -13,7 +13,7 @@ namespace RecipeViewerNext {
   List<CardPlan> measuredCards;
   int measuredZoom;
   Density measuredDensity;
-  bool measuredLive;
+  bool measuredLive,measuredOriginal;
   bool OrderStyle { get {return orderCards!=null&&orderCards.Value;} }
 
   void ClearOrderCache(){
@@ -49,23 +49,23 @@ namespace RecipeViewerNext {
    if(!measured.TryGetValue(key,out ticket)){
     var layout=OrderLayout();
     if(layout!=null){
-     try{ticket=layout.Plan(recipe,node==null?null:node.m_orderGuiDescription);}
+     try{ticket=layout.Plan(recipe,node==null?null:node.m_orderGuiDescription,true);}
      catch(Exception ex){Logger.LogWarning("Using detail card for "+key+": "+ex.Message);}
     }
     measured[key]=ticket;
    }
-   if(ticket!=null)return OrderCards.Create(ticket,CurrentDensity,CardPercent,history);
-   return CardPlan.Build(art==null?new RecipeVisual{Name=recipe.Name}:art.Visual(recipe,node),
+   if(ticket!=null)return OrderStyle?OrderCards.Create(ticket,CurrentDensity,CardPercent,history):OrderCards.CreateDecorated(ticket,CurrentDensity,CardPercent,history);
+   return CardPlan.Build(new RecipeVisual{Name=recipe.Name},
     Math.Max(200,DensitySpec.Get(CurrentDensity).Min*CardPercent/100f),history,CurrentDensity,CardPercent);
   }
   List<CardPlan> OrderPlans(List<Recipe> recipes,bool history){
    bool fromLive=history?liveHistory:selected!=null&&selected.Live;
-   if(!history&&measuredPool==recipes&&measuredZoom==CardPercent&&measuredDensity==CurrentDensity&&measuredLive==fromLive)
+   if(!history&&measuredPool==recipes&&measuredZoom==CardPercent&&measuredDensity==CurrentDensity&&measuredLive==fromLive&&measuredOriginal==OrderStyle)
     return measuredCards;
    var cards=new List<CardPlan>(recipes.Count);
    foreach(var recipe in recipes)cards.Add(OrderCard(recipe,fromLive,history));
    if(!history){
-    measuredPool=recipes;measuredCards=cards;measuredLive=fromLive;
+    measuredPool=recipes;measuredCards=cards;measuredLive=fromLive;measuredOriginal=OrderStyle;
     measuredZoom=CardPercent;measuredDensity=CurrentDensity;
    }
    return cards;
@@ -88,14 +88,13 @@ namespace RecipeViewerNext {
    if(Event.current.type!=EventType.Repaint)return;
    if(sampleCard==null||samplePercent!=CardPercent||sampleOriginal!=OrderStyle||sampleDensity!=CurrentDensity){
     sampleOriginal=OrderStyle;samplePercent=CardPercent;sampleDensity=CurrentDensity;
-    var p=OrderStyle?OrderCard(sample,false,false):CardPlan.Build(art.Visual(sample,null),
-     DensitySpec.Get(CurrentDensity).Min*CardPercent/100f,false,CurrentDensity,CardPercent);
+    var p=OrderCard(sample,false,false);
     sampleCard=new GridItem{Plan=p,Bounds=p.Bounds};
    }
    var plan=sampleCard.Plan;
-   GUI.Label(new Rect(frame.x+10,frame.y+10,frame.width-20,30),plan.Strips!=null?"原版订单":"新版图卡",center);
+   GUI.Label(new Rect(frame.x+10,frame.y+10,frame.width-20,30),plan.Strips!=null&&!plan.Decorated?"原版订单":"新版图卡",center);
    var area=new Rect(frame.x+8,frame.y+48,frame.width-16,frame.height-94);
-   Fill(area,plan.Strips!=null?OrderBackground:shell);
+   Fill(area,plan.Strips!=null&&!plan.Decorated?OrderBackground:shell);
    float scale=Mathf.Min(1,Mathf.Min((area.width-14)/plan.Bounds.W,(area.height-14)/plan.Bounds.H));
    var matrix=GUI.matrix;
    try{

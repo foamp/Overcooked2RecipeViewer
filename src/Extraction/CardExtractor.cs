@@ -82,7 +82,9 @@ namespace RecipeViewerNext.Extraction {
    internal Dictionary<string,object> Tile(){
     X.Require(Icons.Count>0&&Icons.Count==Operation.Count&&Steps>=0&&Steps<Icons.Count,"Empty or invalid component card");
     var tile=X.O("main",Icons.Take(Icons.Count-Steps).ToList(),"mod",Icons.Skip(Icons.Count-Steps).ToList(),"children",new List<object>());
-    if(Operation.Take(Icons.Count-Steps).Any(x=>x))tile["mainContainsSteps"]=true;
+    var toolIndices=Enumerable.Range(0,Icons.Count-Steps).Where(i=>Operation[i]).Cast<object>().ToList();
+    X.Require(Operation.Skip(Icons.Count-Steps).All(x=>x),"Non-operation icon in trailing modifier lane");
+    if(toolIndices.Count>0)tile["mainToolIndices"]=toolIndices;
     return tile;
    }
   }

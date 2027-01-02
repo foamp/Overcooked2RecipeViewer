@@ -29,7 +29,7 @@ class Program {
   Check(true,"all referenced local sprites read from player installation");
   Check(mod.AssemblyReferences.Single(x=>x.Name=="mscorlib").Version.Major==2&&!mod.AssemblyReferences.Any(x=>x.Name=="System.Private.CoreLib"),"net35 runtime contract");
   var plugin=mod.Types.SelectMany(t=>t.CustomAttributes).Single(a=>a.AttributeType.Name=="BepInPlugin");
-  Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview"&&(string)plugin.ConstructorArguments[2].Value=="1.6.4","same plugin GUID and version");
+  Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview"&&(string)plugin.ConstructorArguments[2].Value=="1.6.5","same plugin GUID and version");
   Check(!mod.Types.SelectMany(t=>t.Methods.Concat(t.NestedTypes.SelectMany(n=>n.Methods))).Where(t=>t.HasBody).SelectMany(t=>t.Body.Instructions).Any(i=>i.Operand is MethodReference mr&&mr.DeclaringType.FullName=="System.Threading.Thread"&&mr.Name.Contains("ApartmentState")),"no unsupported managed apartment state");
   Check(File.Exists(Path.Combine(g,"Overcooked2_Data/Managed/Assembly-CSharp.dll")),"local game installation present");
   Console.WriteLine("LOCAL INSTALLATION smoke checks: "+checks+" passed; full regression requires the reference DIY catalogue.");
@@ -103,7 +103,7 @@ class Program {
   Check(!mod.Types.Single(x=>x.Name=="Patches").Methods.Any(x=>x.Name.Contains("Wave")),"no automatic wave order hook changes manual recipe selection");
   Check(!Calls("HordeStarted","New")&&!Calls("HordeStarted","AddOrder"),"Horde viewer does not create ordinary kitchen match history");
   var plugin=viewer.CustomAttributes.Single(x=>x.AttributeType.Name=="BepInPlugin");Check((string)plugin.ConstructorArguments[0].Value=="io.github.overcooked2.recipepreview","same old GUID");
-  Check((string)plugin.ConstructorArguments[2].Value=="1.6.4","version 1.6.4");
+  Check((string)plugin.ConstructorArguments[2].Value=="1.6.5","version 1.6.5");
   var exportEntry=viewer.Methods.Single(x=>x.Name=="OpenExport");var exportGui=viewer.Methods.Single(x=>x.Name=="DrawExportSafe");
   Check(exportEntry.Body.ExceptionHandlers.Any(h=>h.CatchType!=null&&h.CatchType.FullName=="System.Exception")&&exportGui.Body.ExceptionHandlers.Any(h=>h.CatchType!=null&&h.CatchType.FullName=="System.Exception"),"export startup and fullscreen GUI have independent error boundaries");
   Check(viewer.Methods.Single(x=>x.Name=="OnGUI").Body.Instructions.Any(i=>i.Operand is MethodReference mr&&mr.Name=="DrawExportSafe"),"single full-screen entry path routes to local recovery");
@@ -181,8 +181,13 @@ class Program {
   var cakeGrid=GridPlan.Build(selection.Select(x=>models[x.Key]).ToList(),gc.W,false);
   foreach(var item in cakeGrid.Items){var rp=selection[item.Index];float min=1000;foreach(var ip in item.Plan.Icons){var a=alpha[Path.GetFileName(ip.Icon.Path)];float fit=Math.Min(ip.Image.W/a[2],ip.Image.H/a[3]);float vw=a[6]*fit*sc,vh=a[7]*fit*sc;Console.WriteLine("PIXELS "+rp.Raw+" "+ip.Icon.Name+" "+vw.ToString("0.0")+" x "+vh.ToString("0.0"));if(ip.Icon.Role!=IconRole.Dish)min=Math.Min(min,Math.Min(vw,vh));}
    Check(min>=32,"1280x720 visible ingredient/tool shortest edge >=32px "+rp.Raw+" (min "+min.ToString("0.0")+")");}
+  Check(Calls("OrderCard","CreateDecorated")&&Calls("OrderCard","Create")&&Calls("RenderExportCore","StartWorker"),"modern and original UI share real native recipe layout");
+  Check(viewer.Methods.Any(m=>m.HasBody&&m.Body.Instructions.Any(i=>i.Operand is MethodReference mr&&mr.Name=="CaptureLiveSprite"))||viewer.NestedTypes.SelectMany(t=>t.Methods).Any(m=>m.HasBody&&m.Body.Instructions.Any(i=>i.Operand is MethodReference mr&&mr.Name=="CaptureLiveSprite")),"export snapshots live Sprite without name matching");
+  var capture=viewer.Methods.Single(m=>m.Name=="CaptureLiveSprite");
+  Check(capture.Body.ExceptionHandlers.Any(h=>h.HandlerType==Mono.Cecil.Cil.ExceptionHandlerType.Finally)&&capture.Body.Instructions.Any(i=>i.Operand is MethodReference mr&&mr.Name=="ReleaseTemporary")&&capture.Body.Instructions.Any(i=>i.Operand is MethodReference mr&&mr.Name=="Destroy")&&capture.Body.Instructions.Any(i=>i.Operand is MethodReference mr&&mr.Name=="ReadPixels"),"GPU export snapshot restores target and releases both temporary texture objects");
+  Check(!Calls("Update","CaptureLiveSprite")&&!Calls("PumpExport","CaptureLiveSprite")&&!Calls("DrawGrid","CaptureLiveSprite"),"GPU reads never occur in normal viewer frames");
   var actualRecipeLayout=mod.Types.Single(x=>x.Name=="Viewer").Methods.Single(x=>x.Name=="DrawGrid");
-  Check(actualRecipeLayout.Body.Instructions.Any(x=>x.Operand is MethodReference mr&&mr.DeclaringType.Name=="GridPlan"&&mr.Name=="Build"),"actual DLL uses shared grid geometry");
+  Check(actualRecipeLayout.Body.Instructions.Any(x=>x.Operand is MethodReference mr&&mr.DeclaringType.Name=="OrderCards"&&mr.Name=="Arrange"),"actual DLL uses native measured card grid for both styles");
   var artClass=mod.Types.Single(x=>x.Name=="Art");Check(artClass.Methods.Single(x=>x.Name=="Draw").Parameters[0].ParameterType.Name=="CardPlan","actual IMGUI draws shared icon placements");
   var theme=J.D(J.G(Json.ParseObject(j),"theme"));LayoutPreview.Write(Path.Combine(outdir,"complex-1280.html"),1280,720,test,selection,cards,theme,false,true,"搜索菜谱（验收选取样本）","真实测试1：复杂菜验收",cat.Levels);
   LayoutPreview.Write(Path.Combine(outdir,"beach-1440.html"),1440,900,beach,beach.All(),cards,theme,false,true,"搜索中文 / 原名","真实海滩 1-2",cat.Levels);
@@ -199,7 +204,7 @@ class Program {
   PngExport.Build(Path.Combine(outdir,"测试1-整关菜单.png"),"测试1 · 全部阶段",srt.Apply(test,-1),j,GetIcon);
   PngExport.Build(Path.Combine(outdir,"海滩1-2-整关菜单.png"),"海滩 1-2 · 全部阶段",srt.Apply(beach,-1),j,GetIcon);
   foreach(var name in new[]{"测试1-整关菜单.png","海滩1-2-整关菜单.png"}){var bytes=File.ReadAllBytes(Path.Combine(outdir,name));Check(bytes[0]==137&&bytes[1]==80&&bytes[2]==78&&bytes[3]==71&&bytes.Length>20000,"valid PNG header "+name);}
-  Check(mod.Types.Single(x=>x.Name=="Viewer").NestedTypes.SelectMany(x=>x.Methods).Where(x=>x.HasBody).SelectMany(x=>x.Body.Instructions).Any(i=>i.Operand is MethodReference mr&&mr.DeclaringType.Name=="PngExport"&&mr.Name=="Build"),"final DLL export uses shared PNG renderer");
+  Check(mod.Types.Single(x=>x.Name=="Viewer").NestedTypes.SelectMany(x=>x.Methods).Where(x=>x.HasBody).SelectMany(x=>x.Body.Instructions).Any(i=>i.Operand is MethodReference mr&&mr.DeclaringType.Name=="PngExport"&&mr.Name=="BuildDecoratedTickets"),"final DLL export uses shared native decorated PNG renderer");
   var rowFile=Path.Combine(sortdir,"rows.json");var rowStore=new RowStore(rowFile,legacy);
   Check(rowStore.Sizes(beach,-1).SequenceEqual(new[]{5}),"default one category one row");
   rowStore.UseOrder(beach,-1,baseOrder,3);
